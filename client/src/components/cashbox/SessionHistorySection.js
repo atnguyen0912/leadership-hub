@@ -44,6 +44,14 @@ function SessionHistorySection({
                     fontWeight: 'bold'
                   }}>
                     {formatCurrency(session.profit)}
+                    {session.restated_cogs > 0.005 && (
+                      <div
+                        title="Past sales that were recorded at $0 cost were re-costed at each item's last receipt price."
+                        style={{ fontSize: '11px', fontWeight: 'normal', color: 'var(--color-text-subtle)', whiteSpace: 'nowrap' }}
+                      >
+                        was {formatCurrency(session.profit + session.restated_cogs)} · cost +{formatCurrency(session.restated_cogs)} re-costed
+                      </div>
+                    )}
                   </td>
                   <td>
                     <span className={`status-badge ${getStatusBadgeClass(session.status)}`}>

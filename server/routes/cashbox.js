@@ -18,6 +18,7 @@ const { requirePermission } = require('../middleware/auth');
 
 // Import shared helper functions
 const { calculateTotal, hasPermission, validateDenominations } = require('../utils/helpers');
+const { RECOST_LEDGER_NOTE } = require('../utils/recost');
 
 // ==================== MAIN CASHBOX ====================
 
@@ -176,13 +177,16 @@ router.get('/sessions', (req, res) => {
   const { status, programId, limit = 50, offset = 0 } = req.query;
   const db = getDb();
 
+  // restated_cogs: cost added after close when $0 sales were re-costed
   let query = `
-    SELECT cs.*, p.name as program_name
+    SELECT cs.*, p.name as program_name,
+      (SELECT COALESCE(SUM(rl.amount), 0) FROM reimbursement_ledger rl
+       WHERE rl.session_id = cs.id AND rl.entry_type = 'cogs_owed' AND rl.notes = ?) as restated_cogs
     FROM concession_sessions cs
     LEFT JOIN cashbox_programs p ON cs.program_id = p.id
     WHERE 1=1
   `;
-  const params = [];
+  const params = [RECOST_LEDGER_NOTE];
 
   if (status) {
     query += ' AND cs.status = ?';
