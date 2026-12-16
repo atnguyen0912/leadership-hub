@@ -292,7 +292,19 @@ router.put('/:id', (req, res) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!existingPurchase) return res.status(404).json({ error: 'Purchase not found' });
 
-    // 2. Get existing items to reverse inventory
+    // 2. Units already sold out of this receipt's lots, per item. Editing the
+    // receipt recreates its lots; without this they came back full, so sold
+    // units reappeared as stock and were costed (and sold) a second time.
+    db.all(
+      `SELECT pi.menu_item_id, SUM(l.quantity_original - l.quantity_remaining) as consumed
+       FROM inventory_lots l JOIN purchase_items pi ON pi.id = l.purchase_item_id
+       WHERE pi.purchase_id = ? GROUP BY pi.menu_item_id`,
+      [id],
+      (consumedErr, consumedRows) => {
+    if (consumedErr) return res.status(500).json({ error: consumedErr.message });
+    const consumedLeft = new Map((consumedRows || []).map(r => [r.menu_item_id, Math.max(0, r.consumed || 0)]));
+
+    // Get existing items to reverse inventory
     db.all('SELECT * FROM purchase_items WHERE purchase_id = ?', [id], (err, existingItems) => {
       if (err) return res.status(500).json({ error: err.message });
 
@@ -395,11 +407,14 @@ router.put('/:id', (req, res) => {
                             [item.menuItemId, item.unitCost, id, `Producer item restocked from ${vendor || 'Unknown'}`]
                           );
                         } else {
-                          // Regular item: create new inventory lot
+                          // Regular item: create new inventory lot, minus what was already sold from it
+                          const menuKey = parseInt(item.menuItemId);
+                          const alreadySold = Math.min(item.quantity, consumedLeft.get(menuKey) || 0);
+                          consumedLeft.set(menuKey, (consumedLeft.get(menuKey) || 0) - alreadySold);
                           db.run(
                             `INSERT INTO inventory_lots (menu_item_id, purchase_item_id, quantity_original, quantity_remaining, unit_cost, is_reimbursable, purchase_date)
                              VALUES (?, ?, ?, ?, ?, 1, ?)`,
-                            [item.menuItemId, purchaseItemId, item.quantity, item.quantity, item.unitCost, purchaseDate]
+                            [item.menuItemId, purchaseItemId, item.quantity, item.quantity - alreadySold, item.unitCost, purchaseDate]
                           );
 
                           // Update menu item quantity
@@ -481,6 +496,8 @@ router.put('/:id', (req, res) => {
         });
       }
     });
+      }
+    );
   });
 });
 

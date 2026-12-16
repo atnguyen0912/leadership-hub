@@ -367,20 +367,12 @@ router.delete('/:id', async (req, res) => {
 });
 
 // GET /api/losses/session/:sessionId - Get losses for a specific session
-router.get('/session/:sessionId', (req, res) => {
-  const { sessionId } = req.params;
-  const db = getDb();
-
-  db.all(
-    `SELECT * FROM losses WHERE session_id = ? ORDER BY created_at DESC`,
-    [sessionId],
-    (err, rows) => {
-      if (err) {
-        return res.status(500).json({ error: 'Database error' });
-      }
-      res.json(rows);
-    }
-  );
+router.get('/session/:sessionId', async (req, res) => {
+  try {
+    res.json(await all('SELECT * FROM losses WHERE session_id = ? ORDER BY created_at DESC', [req.params.sessionId]));
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
 });
 
 module.exports = router;

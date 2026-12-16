@@ -447,6 +447,7 @@ router.get('/reimbursement', (req, res) => {
       const summary = {
         cogs_owed: 0,
         asb_loss: 0,
+        loss_offset: 0, // stored negative: losses settled against what the purchaser is owed
         zelle_received: 0,
         cashapp_withdrawal: 0,
         cashbox_reimbursement: 0
@@ -458,7 +459,7 @@ router.get('/reimbursement', (req, res) => {
         }
       });
 
-      const grossOwed = summary.cogs_owed - summary.asb_loss;
+      const grossOwed = summary.cogs_owed - summary.asb_loss + summary.loss_offset;
       const received = summary.zelle_received + summary.cashapp_withdrawal + summary.cashbox_reimbursement;
       const remaining = grossOwed - received;
 
