@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import { formatCurrency, formatDateTime } from '../utils/formatters';
+import { checkReceiptLines, confirmReceiptCosts } from '../utils/receiptChecks';
+import { emptyPurchaseForm, loadPurchaseDraft, savePurchaseDraft, clearPurchaseDraft, isPurchaseFormEmpty } from '../utils/purchaseDraft';
 import { useAuth } from '../contexts';
 import {
   DashboardSection,
@@ -123,15 +125,9 @@ function CashBoxAdmin() {
   // Purchases state
   const [purchases, setPurchases] = useState([]);
   const [showPurchaseForm, setShowPurchaseForm] = useState(false);
-  const [purchaseFormData, setPurchaseFormData] = useState({
-    vendor: '',
-    purchaseDate: new Date().toISOString().split('T')[0],
-    items: [{ menuItemId: '', itemName: '', quantity: '', lineTotal: '', crvPerUnit: '' }],
-    tax: '',
-    deliveryFee: '',
-    otherFees: '',
-    notes: ''
-  });
+  // An unsaved receipt survives closing the window or the browser (see purchaseDraft.js)
+  const [purchaseDraftSavedAt, setPurchaseDraftSavedAt] = useState(() => loadPurchaseDraft()?.savedAt || null);
+  const [purchaseFormData, setPurchaseFormData] = useState(() => loadPurchaseDraft()?.form || emptyPurchaseForm());
   const [submittingPurchase, setSubmittingPurchase] = useState(false);
   const [purchaseItemSearchQueries, setPurchaseItemSearchQueries] = useState({});
   const [purchaseItemDropdownOpen, setPurchaseItemDropdownOpen] = useState(null);
@@ -1823,6 +1819,7 @@ function CashBoxAdmin() {
     e.preventDefault();
     setError('');
     setSuccess('');
+    if (!confirmReceiptCosts(editingPurchaseData.items, menuItems)) return;
     setSubmittingPurchase(true);
 
     try {
@@ -1932,20 +1929,43 @@ function CashBoxAdmin() {
   };
 
   const resetPurchaseForm = () => {
-    setPurchaseFormData({
-      vendor: '',
-      purchaseDate: new Date().toISOString().split('T')[0],
-      items: [{ menuItemId: '', itemName: '', quantity: '', lineTotal: '', crvPerUnit: '' }],
-      tax: '',
-      deliveryFee: '',
-      otherFees: '',
-      notes: ''
-    });
+    clearPurchaseDraft();
+    setPurchaseDraftSavedAt(null);
+    setPurchaseFormData(emptyPurchaseForm());
     setShowPurchaseForm(false);
     setFocusedRowIndex(null);
     setConfirmedRows(new Set());
     setPurchaseItemHints({});
   };
+
+  // Closing the window keeps what was typed; it is restored on reopen.
+  const closePurchaseForm = () => {
+    setShowPurchaseForm(false);
+    setPurchaseItemDropdownOpen(null);
+  };
+
+  // Inline list of receipt lines whose cost per item looks wrong (Qty entered as packs)
+  const renderCostWarnings = (lines) => {
+    const warnings = checkReceiptLines(lines, menuItems);
+    if (warnings.length === 0) return null;
+    return (
+      <div role="alert" style={{ background: 'var(--color-bg-input)', color: 'var(--color-text)', border: '1px solid var(--color-warning)', borderLeft: '4px solid var(--color-warning)', borderRadius: '6px', padding: '8px 12px', margin: '8px 0', fontSize: '13px' }}>
+        {warnings.map((w) => <div key={w}>⚠ {w}</div>)}
+      </div>
+    );
+  };
+
+  const discardPurchaseDraft = () => {
+    if (!isPurchaseFormEmpty(purchaseFormData) &&
+        !window.confirm('Discard this purchase entry? Everything typed into it will be lost.')) return;
+    resetPurchaseForm();
+  };
+
+  // Auto-save the receipt in progress as it is typed
+  useEffect(() => {
+    savePurchaseDraft(purchaseFormData);
+    setPurchaseDraftSavedAt(isPurchaseFormEmpty(purchaseFormData) ? null : new Date().toISOString());
+  }, [purchaseFormData]);
 
   const fetchPendingCogsSessions = async () => {
     try {
@@ -1986,6 +2006,8 @@ function CashBoxAdmin() {
       );
       if (!confirmed) return;
     }
+
+    if (!confirmReceiptCosts(purchaseFormData.items, menuItems)) return;
 
     setSubmittingPurchase(true);
 
@@ -4409,7 +4431,7 @@ function CashBoxAdmin() {
                   className="btn btn-primary"
                   onClick={() => setShowPurchaseForm(true)}
                 >
-                  + New Purchase
+                  {isPurchaseFormEmpty(purchaseFormData) ? '+ New Purchase' : 'Continue Purchase (draft)'}
                 </button>
                 <button
                   className="btn"
@@ -4534,9 +4556,14 @@ function CashBoxAdmin() {
 
         {/* Purchase Form Modal */}
         {showPurchaseForm && (
-          <div className="pos-modal-overlay" onClick={resetPurchaseForm} style={{ overflowY: 'auto' }}>
+          <div className="pos-modal-overlay" onClick={closePurchaseForm} style={{ overflowY: 'auto' }}>
             <div className="pos-modal" onClick={(e) => e.stopPropagation()} style={{ width: '95vw', maxWidth: '1100px', overflow: 'visible', marginTop: '20px', marginBottom: '20px' }}>
-              <h3 style={{ color: 'var(--color-primary)', marginBottom: '16px' }}>New Purchase Entry</h3>
+              <h3 style={{ color: 'var(--color-primary)', marginBottom: '4px' }}>New Purchase Entry</h3>
+              <div style={{ fontSize: '12px', color: 'var(--color-text-subtle)', marginBottom: '12px' }}>
+                {purchaseDraftSavedAt
+                  ? `Draft saved on this device ${formatDateTime(purchaseDraftSavedAt)}. You can close this and continue later.`
+                  : 'Entries are saved as a draft on this device while you type.'}
+              </div>
 
               <form onSubmit={handleSubmitPurchase}>
                 <div style={{ display: 'flex', gap: '12px', marginBottom: '16px' }}>
@@ -4850,6 +4877,7 @@ function CashBoxAdmin() {
                     </tbody>
                   </table>
                 </div>
+                {renderCostWarnings(purchaseFormData.items)}
 
                 <button
                   type="button"
@@ -4967,8 +4995,11 @@ function CashBoxAdmin() {
                 </div>
 
                 <div style={{ display: 'flex', gap: '8px' }}>
-                  <button type="button" className="btn" onClick={resetPurchaseForm} style={{ flex: 1 }}>
-                    Cancel
+                  <button type="button" className="btn btn-danger" onClick={discardPurchaseDraft} style={{ flex: 0 }}>
+                    Discard
+                  </button>
+                  <button type="button" className="btn" onClick={closePurchaseForm} style={{ flex: 1 }}>
+                    Close (keep draft)
                   </button>
                   <button
                     type="submit"
@@ -5090,6 +5121,7 @@ function CashBoxAdmin() {
                     </div>
                   </div>
                 ))}
+                {renderCostWarnings(editingPurchaseData.items)}
 
                 <button
                   type="button"
