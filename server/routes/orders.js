@@ -37,6 +37,25 @@ async function getItemTypeInfo(menuItemId) {
   return row || { item_type: 'sellable', is_composite: 0 };
 }
 
+// Cost basis for units no lot can price: the most recent lot that carried a
+// real price (its receipt line cost / quantity bought), even if that lot is
+// used up. Falls back to menu_items.unit_cost, then 0.
+async function getLastPricedUnitCost(menuItemId) {
+  const lot = await get(
+    `SELECT unit_cost, is_reimbursable FROM inventory_lots
+     WHERE menu_item_id = ? AND unit_cost > 0
+     ORDER BY purchase_date DESC, id DESC
+     LIMIT 1`,
+    [menuItemId]
+  );
+  if (lot) return { unitCost: lot.unit_cost, isReimbursable: lot.is_reimbursable ? 1 : 0 };
+
+  const item = await get('SELECT unit_cost FROM menu_items WHERE id = ?', [menuItemId]);
+  if (item && item.unit_cost > 0) return { unitCost: item.unit_cost, isReimbursable: 1 };
+
+  return { unitCost: 0, isReimbursable: 0 };
+}
+
 // Helper function to deduct from FIFO lots
 async function deductFromLots(menuItemId, quantity) {
   const lots = await all(
@@ -51,17 +70,30 @@ async function deductFromLots(menuItemId, quantity) {
   let reimbursableCost = 0;
   let nonReimbursableCost = 0;
 
+  let lastPriced = null;
+  const lastPricedCost = async () => {
+    if (!lastPriced) lastPriced = await getLastPricedUnitCost(menuItemId);
+    return lastPriced;
+  };
+  const addCost = (cost, isReimbursable) => {
+    totalCost += cost;
+    if (isReimbursable) {
+      reimbursableCost += cost;
+    } else {
+      nonReimbursableCost += cost;
+    }
+  };
+
   for (const lot of lots) {
     if (remaining <= 0) break;
 
     const deductAmount = Math.min(remaining, lot.quantity_remaining);
-    const lotCost = deductAmount * (lot.unit_cost || 0);
-
-    totalCost += lotCost;
-    if (lot.is_reimbursable) {
-      reimbursableCost += lotCost;
+    if (lot.unit_cost > 0) {
+      addCost(deductAmount * lot.unit_cost, lot.is_reimbursable);
     } else {
-      nonReimbursableCost += lotCost;
+      // Unpriced lot - cost it at the last priced lot instead of $0
+      const fallback = await lastPricedCost();
+      addCost(deductAmount * fallback.unitCost, fallback.isReimbursable);
     }
 
     await run(
@@ -72,11 +104,20 @@ async function deductFromLots(menuItemId, quantity) {
     remaining -= deductAmount;
   }
 
+  // Units sold beyond what the lots hold (stock never entered, miscounts)
+  // used to cost $0. Cost them at the last priced lot.
+  const unlottedQuantity = remaining;
+  if (unlottedQuantity > 0) {
+    const fallback = await lastPricedCost();
+    addCost(unlottedQuantity * fallback.unitCost, fallback.isReimbursable);
+  }
+
   return {
     totalCost,
     reimbursableCost,
     nonReimbursableCost,
-    quantityDeducted: quantity - remaining
+    quantityDeducted: quantity - remaining,
+    unlottedQuantity
   };
 }
 
@@ -443,17 +484,14 @@ router.post('/recalculate-cogs/:sessionId', async (req, res) => {
           for (const comp of components) {
             if (comp.is_bulk === 1 || comp.component_item_type === 'bulk_ingredient') continue;
             const qty = (comp.quantity || 1) * item.quantity;
-            // Look up current unit_cost from menu_items (from latest purchase)
-            const menuItem = await get('SELECT unit_cost FROM menu_items WHERE id = ?', [comp.component_item_id]);
-            const unitCost = (menuItem && menuItem.unit_cost) || 0;
+            const { unitCost, isReimbursable } = await getLastPricedUnitCost(comp.component_item_id);
             orderCogs += unitCost * qty;
-            orderReimbursable += unitCost * qty;
+            if (isReimbursable) orderReimbursable += unitCost * qty;
           }
         } else {
-          const menuItem = await get('SELECT unit_cost FROM menu_items WHERE id = ?', [item.menu_item_id]);
-          const unitCost = (menuItem && menuItem.unit_cost) || 0;
+          const { unitCost, isReimbursable } = await getLastPricedUnitCost(item.menu_item_id);
           orderCogs += unitCost * item.quantity;
-          orderReimbursable += unitCost * item.quantity;
+          if (isReimbursable) orderReimbursable += unitCost * item.quantity;
         }
       }
 
@@ -537,3 +575,5 @@ router.post('/recalculate-cogs/:sessionId', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.deductFromLots = deductFromLots;
+module.exports.getLastPricedUnitCost = getLastPricedUnitCost;
