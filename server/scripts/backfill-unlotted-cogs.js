@@ -70,7 +70,7 @@ async function main() {
       .map((s) => [s.id, s])
   );
   const orders = await all(
-    `SELECT id, session_id, created_at, cogs_total, cogs_reimbursable, cogs_pending,
+    `SELECT id, session_id, created_at, cogs_total, cogs_reimbursable, cogs_pending, COALESCE(is_comp, 0) as is_comp,
             CAST(strftime('%s', created_at) AS INTEGER) as ts
      FROM orders`
   );
@@ -187,6 +187,11 @@ async function main() {
   const totalAdded = round2([...orderAdds.values()].reduce((t, a) => t + a.cost, 0));
   console.log(`\nSale records costed at $0: ${sales.filter((s) => !(s.unit_cost_at_time > 0)).length} of ${sales.length}`);
   console.log(`Re-costed by this run:     ${fixes.length} records, ${fixes.reduce((t, f) => t + f.sale.quantity, 0)} units, ${money(totalAdded)} of cost added\n`);
+
+  const compAdded = round2([...orderAdds.values()].filter((a) => a.order.is_comp).reduce((t, a) => t + a.cost, 0));
+  const compOrders = [...orderAdds.values()].filter((a) => a.order.is_comp).length;
+  console.log(`  of which comped items:   ${money(compAdded)} across ${compOrders} comp orders`);
+  console.log(`  of which paid sales:     ${money(round2(totalAdded - compAdded))}\n`);
 
   console.log('By item:');
   for (const [name, r] of [...byItem.entries()].sort((a, b) => b[1].cost - a[1].cost)) {

@@ -263,8 +263,10 @@ router.post('/', async (req, res) => {
         }
       }
 
-      // Flag as cogs_pending if we sold items but had no inventory lots to calculate cost from
-      const cogsPending = (!isTestSession && totalCogs === 0 && finalTotal > 0 && !isComp) ? 1 : 0;
+      // Flag as cogs_pending if we sold items but had no cost to book for them.
+      // Comps count too: they take $0 in but their items still cost money, and
+      // leaving them unflagged kept their cost out of session profit.
+      const cogsPending = (!isTestSession && totalCogs === 0 && (finalTotal > 0 || isComp)) ? 1 : 0;
 
       // Insert the order
       const orderResult = await run(
