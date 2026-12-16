@@ -406,7 +406,7 @@ const initialize = () => {
         db.run(`
           CREATE TABLE IF NOT EXISTS reimbursement_ledger (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            entry_type TEXT CHECK (entry_type IN ('cogs_owed', 'asb_loss', 'zelle_received', 'cashapp_withdrawal', 'cashbox_reimbursement')),
+            entry_type TEXT CHECK (entry_type IN ('cogs_owed', 'bulk_owed', 'supply_owed', 'asb_loss', 'loss_offset', 'zelle_received', 'cashapp_received', 'cashapp_withdrawal', 'cashbox_reimbursement')),
             amount REAL NOT NULL,
             session_id INTEGER,
             reference_id INTEGER,

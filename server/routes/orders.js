@@ -296,6 +296,14 @@ router.post('/', async (req, res) => {
              VALUES ('sale', ?, ?, ?)`,
             [finalTotal, orderId, sessionId]
           );
+          // CashApp goes straight to the purchaser: it reimburses them at the sale
+          if (finalTotal > 0) {
+            await run(
+              `INSERT INTO reimbursement_ledger (entry_type, amount, session_id, reference_id, notes)
+               VALUES ('cashapp_received', ?, ?, ?, 'CashApp payment auto-applied')`,
+              [finalTotal, sessionId, orderId]
+            );
+          }
         }
 
         // Handle Zelle payment

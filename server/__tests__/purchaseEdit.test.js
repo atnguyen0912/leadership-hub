@@ -19,16 +19,22 @@ beforeEach(async () => {
   mockDb = new sqlite3.Database(':memory:');
   await exec(`
     CREATE TABLE menu_items (id INTEGER PRIMARY KEY, name TEXT, price REAL, unit_cost REAL DEFAULT 0,
-      quantity_on_hand INTEGER DEFAULT 0, is_liquid INTEGER DEFAULT 0, fill_percentage INTEGER DEFAULT 100);
+      quantity_on_hand INTEGER DEFAULT 0, is_liquid INTEGER DEFAULT 0, fill_percentage INTEGER DEFAULT 100,
+      is_supply INTEGER DEFAULT 0, item_type TEXT DEFAULT 'sellable');
     CREATE TABLE purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, vendor TEXT, purchase_date TEXT, subtotal REAL,
       tax REAL, delivery_fee REAL, other_fees REAL, total REAL, notes TEXT, created_by TEXT);
     CREATE TABLE purchase_items (id INTEGER PRIMARY KEY AUTOINCREMENT, purchase_id INTEGER, menu_item_id INTEGER,
       item_name TEXT, quantity INTEGER, line_total REAL, distributed_cost REAL, unit_cost REAL,
-      crv_per_unit REAL DEFAULT 0, crv_total REAL DEFAULT 0);
+      crv_per_unit REAL DEFAULT 0, crv_total REAL DEFAULT 0, charge_program_id INTEGER);
     CREATE TABLE inventory_lots (id INTEGER PRIMARY KEY AUTOINCREMENT, menu_item_id INTEGER, purchase_item_id INTEGER,
       quantity_original REAL, quantity_remaining REAL, unit_cost REAL, is_reimbursable INTEGER, purchase_date DATE);
     CREATE TABLE inventory_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, menu_item_id INTEGER, transaction_type TEXT,
       quantity_change REAL, unit_cost_at_time REAL, is_reimbursable INTEGER, reference_id INTEGER, notes TEXT, created_by TEXT);
+    CREATE TABLE cashbox_programs (id INTEGER PRIMARY KEY, name TEXT, balance REAL DEFAULT 0);
+    CREATE TABLE program_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, program_id INTEGER, transaction_type TEXT, amount REAL,
+      session_id INTEGER, reference_id INTEGER, description TEXT, created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE reimbursement_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, entry_type TEXT, amount REAL, session_id INTEGER,
+      reference_id INTEGER, notes TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
     INSERT INTO menu_items (id, name, price) VALUES (1, 'Shrimp Maruchan', 2);
   `);
 });

@@ -40,6 +40,7 @@ async function history(programId) {
               WHEN 'charge' THEN 'Comp/discount charged'
               WHEN 'charge_credit' THEN 'Comp/discount reimbursed'
               WHEN 'record_existing' THEN 'Existing balance recorded'
+              WHEN 'supply' THEN 'Supplies'
               ELSE transaction_type END
             || CASE WHEN description IS NOT NULL AND description <> '' THEN ': ' || description ELSE '' END as session_name
      FROM program_transactions WHERE program_id = ?`,

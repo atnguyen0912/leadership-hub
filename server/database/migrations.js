@@ -622,6 +622,70 @@ const migrations = [
       `, (err) => (err ? reject(err) : resolve()));
     })
   }
+  ,
+  {
+    // The ledger only accepted 5 entry types, so settling a loss to
+    // reimbursement (loss_offset) always failed. Rebuild it with every type the
+    // code writes. SQLite can't alter a CHECK, so copy into a new table.
+    name: '027a_widen_reimbursement_ledger_types',
+    run: (db) => new Promise((resolve, reject) => {
+      const fail = (err) => { if (err) { db.run('ROLLBACK'); reject(err); } };
+      db.serialize(() => {
+        db.run('BEGIN', fail);
+        db.run(`CREATE TABLE reimbursement_ledger_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          entry_type TEXT CHECK (entry_type IN ('cogs_owed', 'bulk_owed', 'supply_owed', 'asb_loss', 'loss_offset', 'zelle_received', 'cashapp_received', 'cashapp_withdrawal', 'cashbox_reimbursement')),
+          amount REAL NOT NULL,
+          session_id INTEGER,
+          reference_id INTEGER,
+          notes TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`, fail);
+        db.run(`INSERT INTO reimbursement_ledger_new (id, entry_type, amount, session_id, reference_id, notes, created_at)
+                SELECT id, entry_type, amount, session_id, reference_id, notes, created_at FROM reimbursement_ledger`, fail);
+        db.run('DROP TABLE reimbursement_ledger', fail);
+        db.run('ALTER TABLE reimbursement_ledger_new RENAME TO reimbursement_ledger', fail);
+        db.run('COMMIT', (err) => (err ? reject(err) : resolve()));
+      });
+    })
+  },
+  {
+    // Reimbursement policy (Dec 2026): CashApp sales reimburse the purchaser at
+    // the sale, like Zelle; bulk ingredient cost is owed to the purchaser.
+    // Post both for past sessions. Runs once; the NOT EXISTS guards keep it
+    // from double posting if it is ever re-run.
+    name: '028_backfill_cashapp_received_and_bulk_owed',
+    run: (db) => new Promise((resolve, reject) => {
+      db.serialize(() => {
+        db.run(`
+          INSERT INTO reimbursement_ledger (entry_type, amount, session_id, reference_id, notes, created_at)
+          SELECT 'cashapp_received', COALESCE(o.final_total, o.subtotal), o.session_id, o.id,
+                 'CashApp payment (posted when CashApp became reimbursement at sale)', o.created_at
+          FROM orders o JOIN concession_sessions cs ON cs.id = o.session_id
+          WHERE o.payment_method = 'cashapp' AND COALESCE(cs.is_test, 0) = 0
+            AND COALESCE(o.final_total, o.subtotal) > 0
+            AND NOT EXISTS (SELECT 1 FROM reimbursement_ledger rl
+                            WHERE rl.entry_type = 'cashapp_received' AND rl.reference_id = o.id)
+        `, (err) => { if (err) reject(err); });
+        db.run(`
+          INSERT INTO reimbursement_ledger (entry_type, amount, session_id, notes, created_at)
+          SELECT 'bulk_owed', cs.bulk_cogs, cs.id, 'Bulk ingredients used - ' || cs.name, COALESCE(cs.closed_at, CURRENT_TIMESTAMP)
+          FROM concession_sessions cs
+          WHERE cs.status = 'closed' AND COALESCE(cs.is_test, 0) = 0 AND COALESCE(cs.bulk_cogs, 0) > 0
+            AND NOT EXISTS (SELECT 1 FROM reimbursement_ledger rl
+                            WHERE rl.entry_type = 'bulk_owed' AND rl.session_id = cs.id)
+        `, (err) => (err ? reject(err) : resolve()));
+      });
+    })
+  }
+  ,
+  {
+    // Which program pays for a supply line on a receipt (see utils/supplyCharges.js)
+    name: '029_add_charge_program_to_purchase_items',
+    run: (db) => new Promise((resolve) => {
+      db.run('ALTER TABLE purchase_items ADD COLUMN charge_program_id INTEGER', () => resolve());
+    })
+  }
 ];
 
 /**

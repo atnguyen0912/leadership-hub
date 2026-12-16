@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import { formatCurrency, formatDateTime } from '../utils/formatters';
-import { checkReceiptLines, confirmReceiptCosts } from '../utils/receiptChecks';
+import { checkReceiptLines, confirmReceiptCosts, indexMenuItems } from '../utils/receiptChecks';
 import { emptyPurchaseForm, loadPurchaseDraft, savePurchaseDraft, clearPurchaseDraft, isPurchaseFormEmpty } from '../utils/purchaseDraft';
 import { useAuth } from '../contexts';
 import {
@@ -1800,7 +1800,8 @@ function CashBoxAdmin() {
             itemName: item.item_name || item.menu_item_name || '',
             quantity: item.quantity.toString(),
             lineTotal: item.line_total.toString(),
-            crvPerUnit: (item.crv_per_unit || 0).toString()
+            crvPerUnit: (item.crv_per_unit || 0).toString(),
+            chargeProgramId: item.charge_program_id ? item.charge_program_id.toString() : ''
           })),
           tax: data.tax.toString(),
           deliveryFee: data.delivery_fee.toString(),
@@ -1822,6 +1823,11 @@ function CashBoxAdmin() {
     e.preventDefault();
     setError('');
     setSuccess('');
+    const unchargedEdit = missingSupplyPrograms(editingPurchaseData.items);
+    if (unchargedEdit.length) {
+      setError(`Pick which program pays for: ${unchargedEdit.join(', ')}`);
+      return;
+    }
     if (!confirmReceiptCosts(editingPurchaseData.items, menuItems)) return;
     setSubmittingPurchase(true);
 
@@ -1837,7 +1843,8 @@ function CashBoxAdmin() {
             itemName: item.itemName,
             quantity: parseInt(item.quantity) || 1,
             lineTotal: parseFloat(item.lineTotal) || 0,
-            crvPerUnit: parseFloat(item.crvPerUnit) || 0
+            crvPerUnit: parseFloat(item.crvPerUnit) || 0,
+            chargeProgramId: item.chargeProgramId ? parseInt(item.chargeProgramId) : null
           })),
           tax: editingPurchaseData.tax,
           deliveryFee: editingPurchaseData.deliveryFee,
@@ -1947,6 +1954,34 @@ function CashBoxAdmin() {
     setPurchaseItemDropdownOpen(null);
   };
 
+  // Supplies are paid by a program out of its profit (server/utils/supplyCharges.js)
+  const supplyItemFor = (menuItemId) => {
+    if (!menuItemId) return null;
+    const it = indexMenuItems(menuItems).get(parseInt(menuItemId));
+    return it && it.is_supply && it.item_type !== 'bulk_ingredient' ? it : null;
+  };
+  const missingSupplyPrograms = (lines) =>
+    (lines || []).filter((l) => supplyItemFor(l.menuItemId) && !l.chargeProgramId)
+      .map((l) => l.itemName || supplyItemFor(l.menuItemId).name);
+  const renderSupplyProgramPicker = (line, onChange) => {
+    if (!supplyItemFor(line.menuItemId)) return null;
+    return (
+      <select
+        className="input"
+        value={line.chargeProgramId || ''}
+        onChange={(e) => onChange(e.target.value)}
+        onClick={(e) => e.stopPropagation()}
+        style={{ marginTop: '4px', fontSize: '12px', padding: '4px 6px', borderColor: line.chargeProgramId ? undefined : 'var(--color-warning)' }}
+        title="Supplies are paid for by a program out of its profit"
+      >
+        <option value="">Charge to program...</option>
+        {programs.filter((p) => p.active !== 0).map((p) => (
+          <option key={p.id} value={p.id}>{p.name}</option>
+        ))}
+      </select>
+    );
+  };
+
   // Inline list of receipt lines whose cost per item looks wrong (Qty entered as packs)
   const renderCostWarnings = (lines) => {
     const warnings = checkReceiptLines(lines, menuItems);
@@ -2010,6 +2045,11 @@ function CashBoxAdmin() {
       if (!confirmed) return;
     }
 
+    const uncharged = missingSupplyPrograms(purchaseFormData.items);
+    if (uncharged.length) {
+      setError(`Pick which program pays for: ${uncharged.join(', ')}`);
+      return;
+    }
     if (!confirmReceiptCosts(purchaseFormData.items, menuItems)) return;
 
     setSubmittingPurchase(true);
@@ -2021,7 +2061,8 @@ function CashBoxAdmin() {
         itemName: item.itemName || (item.menuItemId ? menuItems.find(m => m.id === parseInt(item.menuItemId))?.name : 'Unknown Item'),
         quantity: parseInt(item.quantity) || 1,
         lineTotal: parseFloat(item.lineTotal) || 0,
-        crvPerUnit: parseFloat(item.crvPerUnit) || 0
+        crvPerUnit: parseFloat(item.crvPerUnit) || 0,
+        chargeProgramId: item.chargeProgramId ? parseInt(item.chargeProgramId) : null
       }));
 
       const response = await fetch('/api/purchases', {
@@ -4666,10 +4707,13 @@ function CashBoxAdmin() {
                             {/* Item Cell */}
                             <td className="item-cell">
                               {item.menuItemId ? (
+                                <>
                                 <div className="purchase-item-selected">
                                   <span>{item.itemName || getAllPurchaseItems().all.find(m => m.id === parseInt(item.menuItemId))?.name}</span>
                                   <button type="button" onClick={(e) => { e.stopPropagation(); handleClearPurchaseItemLink(index); }} title="Clear selection">×</button>
                                 </div>
+                                {renderSupplyProgramPicker(item, (v) => handlePurchaseItemChange(index, 'chargeProgramId', v))}
+                                </>
                               ) : (
                                 <>
                                   <input
@@ -5083,6 +5127,7 @@ function CashBoxAdmin() {
                           placeholder="Item name"
                           required
                         />
+                        {renderSupplyProgramPicker(item, (v) => handleEditPurchaseItemChange(index, 'chargeProgramId', v))}
                       </div>
                       <div className="form-group" style={{ flex: 1, minWidth: '70px', marginBottom: 0 }}>
                         <label>Qty</label>
@@ -5839,6 +5884,7 @@ function CashBoxAdmin() {
               loadingReimbursement={loadingReimbursement}
               reimbursementData={reimbursementData}
               reimbursementLedger={reimbursementLedger}
+              onPaid={(amount) => { setSuccess(`Recorded a cash payment of $${amount.toFixed(2)} to the purchaser`); fetchReimbursementData(); fetchData(); }}
             />
           )}
 

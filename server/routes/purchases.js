@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getDb } = require('../database');
+const supplyCharges = require('../utils/supplyCharges');
 
 // Get all purchases
 router.get('/', (req, res) => {
@@ -154,8 +155,8 @@ router.post('/', (req, res) => {
 
       processedItems.forEach((item, index) => {
         db.run(
-          `INSERT INTO purchase_items (purchase_id, menu_item_id, item_name, quantity, line_total, distributed_cost, unit_cost, crv_per_unit, crv_total)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO purchase_items (purchase_id, menu_item_id, item_name, quantity, line_total, distributed_cost, unit_cost, crv_per_unit, crv_total, charge_program_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             purchaseId,
             item.menuItemId || null,
@@ -165,7 +166,8 @@ router.post('/', (req, res) => {
             item.distributedCost,
             item.unitCost,
             item.crvPerUnit || 0,
-            item.crvTotal || 0
+            item.crvTotal || 0,
+            item.chargeProgramId ? parseInt(item.chargeProgramId) : null
           ],
           function(itemErr) {
             if (itemErr) {
@@ -249,7 +251,8 @@ router.post('/', (req, res) => {
 
             itemsProcessed++;
             if (itemsProcessed === processedItems.length) {
-              res.status(201).json({
+              // Supplies: charge the chosen program, owe the purchaser
+              supplyCharges.apply(purchaseId).catch((e) => console.error('Supply charge failed:', e)).then(() => res.status(201).json({
                 id: purchaseId,
                 vendor,
                 purchaseDate,
@@ -260,7 +263,7 @@ router.post('/', (req, res) => {
                 total,
                 overheadPercent: Math.round(overheadPercent * 10000) / 100,
                 items: processedItems
-              });
+              }));
             }
           }
         );
@@ -292,7 +295,9 @@ router.put('/:id', (req, res) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!existingPurchase) return res.status(404).json({ error: 'Purchase not found' });
 
-    // 2. Units already sold out of this receipt's lots, per item. Editing the
+    // 2. Undo this receipt's supply charges; they are re-applied from the edited lines.
+    supplyCharges.reverse(id).then(() => {
+    // Units already sold out of this receipt's lots, per item. Editing the
     // receipt recreates its lots; without this they came back full, so sold
     // units reappeared as stock and were costed (and sold) a second time.
     db.all(
@@ -376,8 +381,8 @@ router.put('/:id', (req, res) => {
 
               processedItems.forEach((item) => {
                 db.run(
-                  `INSERT INTO purchase_items (purchase_id, menu_item_id, item_name, quantity, line_total, distributed_cost, unit_cost, crv_per_unit, crv_total)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  `INSERT INTO purchase_items (purchase_id, menu_item_id, item_name, quantity, line_total, distributed_cost, unit_cost, crv_per_unit, crv_total, charge_program_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                   [
                     id,
                     item.menuItemId || null,
@@ -387,7 +392,8 @@ router.put('/:id', (req, res) => {
                     item.distributedCost,
                     item.unitCost,
                     item.crvPerUnit || 0,
-                    item.crvTotal || 0
+                    item.crvTotal || 0,
+                    item.chargeProgramId ? parseInt(item.chargeProgramId) : null
                   ],
                   function(itemErr) {
                     if (!itemErr && item.menuItemId) {
@@ -435,7 +441,7 @@ router.put('/:id', (req, res) => {
 
                     itemsProcessed++;
                     if (itemsProcessed === processedItems.length) {
-                      res.json({
+                      supplyCharges.apply(id).catch((e) => console.error('Supply charge failed:', e)).then(() => res.json({
                         success: true,
                         id: parseInt(id),
                         vendor,
@@ -443,7 +449,7 @@ router.put('/:id', (req, res) => {
                         subtotal,
                         total,
                         items: processedItems
-                      });
+                      }));
                     }
                   }
                 );
@@ -498,6 +504,7 @@ router.put('/:id', (req, res) => {
     });
       }
     );
+    }).catch((e) => res.status(500).json({ error: e.message }));
   });
 });
 
@@ -506,8 +513,8 @@ router.delete('/:id', (req, res) => {
   const db = getDb();
   const { id } = req.params;
 
-  // First get the purchase items to reverse inventory
-  db.all(
+  // Undo supply charges, then get the purchase items to reverse inventory
+  supplyCharges.reverse(id).then(() => db.all(
     'SELECT * FROM purchase_items WHERE purchase_id = ?',
     [id],
     (err, items) => {
@@ -569,7 +576,7 @@ router.delete('/:id', (req, res) => {
         });
       });
     }
-  );
+  )).catch((e) => res.status(500).json({ error: e.message }));
 });
 
 // Stock update (manual, no receipt - non-reimbursable)

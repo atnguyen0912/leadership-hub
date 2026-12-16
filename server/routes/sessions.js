@@ -70,10 +70,9 @@ router.post('/:id/close', requirePermission('sessions.close'), async (req, res) 
     // Calculate profit
     const profit = revenueBreakdown.total - totalCogs;
 
-    // Calculate reimbursement details.
-    // Only order-level COGS is claimed: bulk container cost carries no
-    // is_reimbursable flag, so it reduces profit but is not treated as owed.
-    const totalOwed = orderCogs;
+    // Calculate reimbursement details: the purchaser is owed the cost of
+    // everything used - goods sold and bulk ingredients.
+    const totalOwed = orderCogs + bulkCogs;
 
     // Get CashApp transactions for this session (auto-reimburse)
     const cashappReimbursement = await get(
@@ -122,6 +121,14 @@ router.post('/:id/close', requirePermission('sessions.close'), async (req, res) 
          VALUES ('cogs_owed', ?, ?, ?)`,
         [orderCogs, id, `Session close - ${session.name}`]
       );
+      // Bulk ingredients (cheese, jalapeños) were bought by the purchaser too
+      if (bulkCogs > 0) {
+        await txRun(
+          `INSERT INTO reimbursement_ledger (entry_type, amount, session_id, notes)
+           VALUES ('bulk_owed', ?, ?, ?)`,
+          [bulkCogs, id, `Bulk ingredients used - ${session.name}`]
+        );
+      }
 
       // 5. Update program balance with profit
       await txRun(

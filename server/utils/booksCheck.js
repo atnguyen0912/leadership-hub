@@ -12,6 +12,7 @@
  */
 const { get, all } = require('../db-utils');
 const programLedger = require('./programLedger');
+const { reimbursementSummary } = require('./reimbursement');
 
 const r2 = (n) => Math.round((n || 0) * 100) / 100;
 const money = (n) => (n < 0 ? '-' : '') + '$' + Math.abs(r2(n)).toFixed(2);
@@ -202,28 +203,38 @@ async function runBooksCheck() {
     });
   }
 
-  // 12. Costs no figure carries
-  const supplies = await get(
-    `SELECT COALESCE(SUM(pi.distributed_cost), 0) as cost FROM purchase_items pi
-     JOIN menu_items m ON m.id = pi.menu_item_id WHERE COALESCE(m.is_supply, 0) = 1 AND COALESCE(m.item_type, '') <> 'bulk_ingredient'`
+  // 12. Costs nobody carries. Policy: programs pay for supplies (picked on the
+  // receipt line) and the purchaser is owed for supplies and bulk ingredients.
+  const unchargedSupplies = await all(
+    `SELECT pi.item_name, COALESCE(pi.distributed_cost, pi.line_total, 0) as cost, p.purchase_date, p.vendor
+     FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id JOIN menu_items m ON m.id = pi.menu_item_id
+     WHERE COALESCE(m.is_supply, 0) = 1 AND COALESCE(m.item_type, '') <> 'bulk_ingredient'
+       AND NOT EXISTS (SELECT 1 FROM program_transactions pt WHERE pt.transaction_type = 'supply' AND pt.reference_id = pi.id)
+     ORDER BY p.purchase_date`
   );
-  if (supplies.cost > 0) {
+  if (unchargedSupplies.length) {
+    const amt = unchargedSupplies.reduce((t, l) => t + l.cost, 0);
     add({
-      key: 'supplies_not_expensed', severity: 'info',
-      title: `${money(supplies.cost)} of supplies (wipes, tongs, forks...) never reach profit or reimbursement`,
-      detail: 'They are never sold, so no session carries their cost and the purchaser is never owed for them. Decide: charge them to a program, or reimburse them from receipts.',
-      amount: supplies.cost
+      key: 'supplies_not_charged', severity: 'warning',
+      title: `${unchargedSupplies.length} supply lines (${money(amt)}) not charged to any program`,
+      detail: 'Programs pay for supplies out of their profit. Edit each receipt and pick the program under the supply item; that also adds it to what the purchaser is owed.',
+      amount: amt,
+      items: unchargedSupplies.map((l) => `${l.purchase_date} ${l.vendor || ''}: ${l.item_name} ${money(l.cost)}`)
     });
   }
-  const bulkCost = await get(
-    `SELECT COALESCE(SUM(COALESCE(bulk_cogs, 0)), 0) as cost FROM concession_sessions cs WHERE cs.status = 'closed' AND ${live}`
+  const bulkGap = await all(
+    `SELECT cs.name, cs.bulk_cogs,
+            (SELECT COALESCE(SUM(amount), 0) FROM reimbursement_ledger rl WHERE rl.session_id = cs.id AND rl.entry_type = 'bulk_owed') as posted
+     FROM concession_sessions cs WHERE cs.status = 'closed' AND ${live} AND COALESCE(cs.bulk_cogs, 0) > 0`
   );
-  if (bulkCost.cost > 0) {
+  const bulkUnowed = bulkGap.filter((x) => Math.abs(x.bulk_cogs - x.posted) > 0.01);
+  if (bulkUnowed.length) {
     add({
-      key: 'bulk_not_reimbursed', severity: 'info',
-      title: `${money(bulkCost.cost)} of bulk ingredient cost reduces profit but is never owed back`,
-      detail: 'Session close leaves bulk cost out of "owed back". If someone paid for those containers, they are not being reimbursed for them.',
-      amount: bulkCost.cost
+      key: 'bulk_not_owed', severity: 'warning',
+      title: `${bulkUnowed.length} sessions whose bulk ingredient cost isn't owed to the purchaser`,
+      detail: 'Bulk cost (cheese, jalapeños) lowers profit, so the purchaser should be owed the same amount.',
+      amount: bulkUnowed.reduce((t, x) => t + x.bulk_cogs - x.posted, 0),
+      items: bulkUnowed.map((x) => `${x.name}: cost ${money(x.bulk_cogs)}, owed ${money(x.posted)}`)
     });
   }
 
@@ -233,22 +244,22 @@ async function runBooksCheck() {
     add({
       key: 'unsettled_losses', severity: 'warning',
       title: `${losses.n} losses not settled yet`,
-      detail: 'Until settled, no program, ASB or purchaser carries them.',
+      detail: 'The purchaser covers losses. Settle cash shortages to Reimbursement so they come off what the purchaser is owed. Missing or spoiled stock needs no deduction: the purchaser is only owed for what was used, so they already absorb it. Settle those to ASB to close them without a second charge.',
       amount: losses.amt
     });
   }
 
-  // 14. Reimbursement position
-  const led = Object.fromEntries((await all('SELECT entry_type, COALESCE(SUM(amount), 0) as t FROM reimbursement_ledger GROUP BY entry_type')).map((r) => [r.entry_type, r.t]));
-  const owed = r2((led.cogs_owed || 0) - (led.asb_loss || 0) + (led.loss_offset || 0));
-  const received = r2((led.zelle_received || 0) + (led.cashapp_withdrawal || 0) + (led.cashbox_reimbursement || 0));
+  // 14. Reimbursement position (same math as the Reimbursement screen)
+  const rb = await reimbursementSummary();
   add({
-    key: 'reimbursement_position', severity: received > owed + 0.01 ? 'warning' : 'info',
-    title: received > owed + 0.01
-      ? `Purchaser has received ${money(received - owed)} more than they are owed`
-      : `Purchaser is still owed ${money(owed - received)}`,
-    detail: `Owed ${money(owed)} (cost of goods sold, less losses they absorbed) vs received ${money(received)} (Zelle ${money(led.zelle_received)}, CashApp ${money(led.cashapp_withdrawal)}, cashbox ${money(led.cashbox_reimbursement)}). "Owed" counts only goods that were sold, so missing receipts, $0-cost sales, bulk and supplies all make it too low.`,
-    amount: owed - received
+    key: 'reimbursement_position', severity: rb.remaining < -0.01 || rb.extraCash < -0.01 ? 'warning' : 'info',
+    title: rb.remaining < -0.01
+      ? `Purchaser has been paid ${money(-rb.remaining)} more than they are owed`
+      : `Purchaser is still owed ${money(rb.remaining)}`,
+    detail: `Owed ${money(rb.grossOwed)} (goods ${money(rb.totalCogsOwed)} + bulk ${money(rb.bulkOwed)} + supplies ${money(rb.supplyOwed)} - losses ${money(rb.asbLosses)}) vs paid ${money(rb.totalReceived)} (Zelle ${money(rb.zelleReceived)}, CashApp ${money(rb.cashappReceived)}, cash ${money(rb.cashboxReimbursed)}). Extra cash in the cashbox beyond program balances: ${money(rb.extraCash)}.` +
+      (rb.remaining < -0.01 ? ' Owed is too low while sales still have $0 cost or receipts are missing; fix those first.' : '') +
+      (rb.extraCash < -0.01 ? ' The cashbox holds less than the programs are said to have.' : ''),
+    amount: rb.remaining
   });
 
   const order = { error: 0, warning: 1, info: 2 };

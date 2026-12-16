@@ -20,6 +20,7 @@ const { requirePermission } = require('../middleware/auth');
 const { calculateTotal, hasPermission, validateDenominations } = require('../utils/helpers');
 const { RECOST_LEDGER_NOTE } = require('../utils/recost');
 const programLedger = require('../utils/programLedger');
+const { reimbursementSummary } = require('../utils/reimbursement');
 
 // ==================== MAIN CASHBOX ====================
 
@@ -753,27 +754,18 @@ router.get('/program-charges/summary', async (req, res) => {
 });
 
 // ==================== REIMBURSEMENT ====================
-// What the people who bought stock are owed, from the reimbursement ledger:
-//   owed      = cogs_owed (cost of goods sold, posted at close and on re-costing)
-//             - losses the purchaser absorbed (asb_loss, loss_offset)
-//   received  = Zelle sales + CashApp withdrawals + cash paid from the cashbox
+// Policy (Dec 2026): the purchaser fronts the money for stock and supplies.
+//   owed      = cost of goods sold (cogs_owed) + bulk ingredients used (bulk_owed)
+//             + supplies charged to programs (supply_owed)
+//             - losses the purchaser eats (asb_loss, loss_offset)
+//   received  = Zelle and CashApp sales (they go straight to the purchaser)
+//             + cash paid from the cashbox (cashbox_reimbursement)
+// Profit stays with the programs; the purchaser's remainder is paid from cash
+// beyond what the programs hold ("extra cash").
 
 router.get('/reimbursement', async (req, res) => {
   try {
-    const rows = await all('SELECT entry_type, COALESCE(SUM(amount), 0) as total FROM reimbursement_ledger GROUP BY entry_type');
-    const t = Object.fromEntries(rows.map((r) => [r.entry_type, r.total]));
-    const r2 = programLedger.round2;
-    const totalCogsOwed = r2(t.cogs_owed || 0);
-    const asbLosses = r2((t.asb_loss || 0) - (t.loss_offset || 0)); // loss_offset is stored negative
-    const grossOwed = r2(totalCogsOwed - asbLosses);
-    const zelleReceived = r2(t.zelle_received || 0);
-    const cashappWithdrawn = r2(t.cashapp_withdrawal || 0);
-    const cashboxReimbursed = r2(t.cashbox_reimbursement || 0);
-    const totalReceived = r2(zelleReceived + cashappWithdrawn + cashboxReimbursed);
-    res.json({
-      totalCogsOwed, asbLosses, grossOwed, zelleReceived, cashappWithdrawn, cashboxReimbursed,
-      totalReceived, remaining: r2(grossOwed - totalReceived)
-    });
+    res.json(await reimbursementSummary());
   } catch (err) {
     res.status(500).json({ error: 'Database error' });
   }
@@ -795,7 +787,7 @@ router.get('/reimbursement/ledger', async (req, res) => {
 // Record money paid back to the purchaser (or a manual correction to what is owed)
 router.post('/reimbursement/record', async (req, res) => {
   const { entryType, amount, sessionId, referenceId, notes } = req.body;
-  const validTypes = ['cogs_owed', 'asb_loss', 'zelle_received', 'cashapp_withdrawal', 'cashbox_reimbursement'];
+  const validTypes = ['cogs_owed', 'asb_loss', 'zelle_received', 'cashapp_received', 'cashbox_reimbursement'];
   if (!validTypes.includes(entryType)) return res.status(400).json({ error: 'Invalid entry type' });
   const num = Math.round(parseFloat(amount) * 100) / 100;
   if (!(num > 0)) return res.status(400).json({ error: 'Amount must be positive' });
@@ -806,6 +798,44 @@ router.post('/reimbursement/record', async (req, res) => {
       [entryType, num, sessionId || null, referenceId || null, String(notes).trim()]
     );
     res.json({ success: true, id: r.lastID });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+// Pay the purchaser in cash from the cashbox. The bills leave the box, so the
+// cashbox count goes down with the payment and "extra cash" stays true.
+const DENOMS = { quarters: 0.25, bills_1: 1, bills_5: 5, bills_10: 10, bills_20: 20, bills_50: 50, bills_100: 100 };
+router.post('/reimbursement/pay-cash', requirePermission('cashbox.manage'), async (req, res) => {
+  const counts = {};
+  for (const k of Object.keys(DENOMS)) {
+    const n = parseInt(req.body[k] || 0, 10);
+    if (!(n >= 0)) return res.status(400).json({ error: 'Bill counts cannot be negative' });
+    counts[k] = n;
+  }
+  const amount = programLedger.round2(Object.entries(counts).reduce((t, [k, n]) => t + n * DENOMS[k], 0));
+  const notes = String(req.body.notes || '').trim();
+  if (!(amount > 0)) return res.status(400).json({ error: 'Enter the bills being paid out' });
+  if (!notes) return res.status(400).json({ error: 'Add a note saying who was paid, so it can be traced later' });
+  try {
+    const box = await get('SELECT * FROM cashbox WHERE id = 1');
+    const short = Object.keys(DENOMS).filter((k) => counts[k] > (box[k] || 0));
+    if (short.length) return res.status(400).json({ error: `The cashbox doesn't have that many: ${short.join(', ').replace(/bills_/g, '$')}` });
+    const summary = await reimbursementSummary();
+    if (amount > summary.remaining + 0.005 && !req.body.allowOverpay) {
+      return res.status(400).json({ error: `That is more than the ${summary.remaining.toFixed(2)} still owed`, needsConfirm: true });
+    }
+    await transaction(async ({ run: txRun }) => {
+      await txRun(
+        `UPDATE cashbox SET ${Object.keys(DENOMS).map((k) => `${k} = ${k} - ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = 1`,
+        Object.keys(DENOMS).map((k) => counts[k])
+      );
+      await txRun(
+        `INSERT INTO reimbursement_ledger (entry_type, amount, notes) VALUES ('cashbox_reimbursement', ?, ?)`,
+        [amount, notes]
+      );
+    });
+    res.json({ success: true, amount, summary: await reimbursementSummary() });
   } catch (err) {
     res.status(500).json({ error: 'Database error' });
   }
