@@ -599,6 +599,29 @@ const migrations = [
       db.run("ALTER TABLE concession_sessions ADD COLUMN bulk_cogs_source TEXT", () => resolve());
     })
   }
+  ,
+  {
+    // Every program balance change that is not a session close or a loss
+    // settlement: manual deposits/withdrawals, profit distributions, comp or
+    // discount charges. Lets a program's history add up to its balance.
+    name: '027_create_program_transactions',
+    run: (db) => new Promise((resolve, reject) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS program_transactions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          program_id INTEGER NOT NULL,
+          transaction_type TEXT NOT NULL,
+          amount REAL NOT NULL,
+          session_id INTEGER,
+          reference_id INTEGER,
+          description TEXT,
+          created_by TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (program_id) REFERENCES cashbox_programs(id)
+        )
+      `, (err) => (err ? reject(err) : resolve()));
+    })
+  }
 ];
 
 /**

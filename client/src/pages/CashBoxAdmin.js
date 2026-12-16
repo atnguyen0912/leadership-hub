@@ -14,6 +14,7 @@ import {
   ProgramsListSection,
   InventoryStockSection,
   ReimbursementSection,
+  BooksCheckSection,
   CashAppSection,
   LossesSection,
   ProgramsEarningsSection,
@@ -1170,7 +1171,9 @@ function CashBoxAdmin() {
         throw new Error(data.error || 'Failed to process transaction');
       }
 
-      setSuccess(`${transactionType === 'deposit' ? 'Deposit' : 'Withdrawal'} of ${formatCurrency(data.amount)} successful. New balance: ${formatCurrency(data.newTotal)}`);
+      setSuccess(transactionType === 'record_existing'
+        ? `Recorded ${formatCurrency(data.amount)} of the existing balance. Balance unchanged: ${formatCurrency(data.newTotal)}`
+        : `${transactionType === 'deposit' ? 'Deposit' : 'Withdrawal'} of ${formatCurrency(data.amount)} successful. New balance: ${formatCurrency(data.newTotal)}`);
       closeTransactionModal();
       fetchData();
     } catch (err) {
@@ -2863,6 +2866,7 @@ function CashBoxAdmin() {
       'financials-cashapp': 'payments',
       'financials-reimbursement': 'payments',
       'financials-losses': 'losses',
+      'financials-books-check': 'payments',
       'menu': 'menu',
       'reports': 'reports',
       'archive': 'archive'
@@ -2935,7 +2939,8 @@ function CashBoxAdmin() {
       subItems: [
         { id: 'cashapp', label: 'CashApp' },
         { id: 'reimbursement', label: 'Reimbursement' },
-        { id: 'losses', label: 'Losses' }
+        { id: 'losses', label: 'Losses' },
+        { id: 'books-check', label: 'Books Check' }
       ]
     },
     { id: 'menu', label: 'Menu', icon: '🍔' },
@@ -3120,7 +3125,21 @@ function CashBoxAdmin() {
                   >
                     Withdraw
                   </button>
+                  <button
+                    type="button"
+                    className={`btn ${transactionType === 'record_existing' ? 'btn-primary' : ''}`}
+                    onClick={() => setTransactionType('record_existing')}
+                    style={{ flex: 1 }}
+                    title="Explain money already in this program (e.g. an opening balance) without changing the balance"
+                  >
+                    Record existing
+                  </button>
                 </div>
+                {transactionType === 'record_existing' && (
+                  <div style={{ fontSize: '12px', color: 'var(--color-text-subtle)', marginTop: '6px' }}>
+                    Explains money already in the balance (like an opening balance). The balance does not change.
+                  </div>
+                )}
               </div>
 
               <div className="form-group">
@@ -3138,7 +3157,7 @@ function CashBoxAdmin() {
               </div>
 
               <div className="form-group">
-                <label>Description (optional)</label>
+                <label>Description {transactionType === 'deposit' ? '(optional)' : '(required)'}</label>
                 <input
                   type="text"
                   className="input"
@@ -3161,7 +3180,7 @@ function CashBoxAdmin() {
                   onClick={handleProgramTransaction}
                   style={{ flex: 1 }}
                 >
-                  {transactionType === 'deposit' ? 'Deposit' : 'Withdraw'}
+                  {transactionType === 'deposit' ? 'Deposit' : transactionType === 'withdraw' ? 'Withdraw' : 'Record'}
                 </button>
               </div>
             </div>
@@ -5811,6 +5830,10 @@ function CashBoxAdmin() {
           )}
 
           {/* Financials - Reimbursement */}
+          {activeSection === 'financials' && activeSubSection === 'books-check' && (
+            <BooksCheckSection />
+          )}
+
           {activeSection === 'financials' && activeSubSection === 'reimbursement' && (
             <ReimbursementSection
               loadingReimbursement={loadingReimbursement}

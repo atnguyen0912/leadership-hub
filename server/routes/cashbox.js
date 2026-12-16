@@ -19,6 +19,7 @@ const { requirePermission } = require('../middleware/auth');
 // Import shared helper functions
 const { calculateTotal, hasPermission, validateDenominations } = require('../utils/helpers');
 const { RECOST_LEDGER_NOTE } = require('../utils/recost');
+const programLedger = require('../utils/programLedger');
 
 // ==================== MAIN CASHBOX ====================
 
@@ -112,62 +113,115 @@ router.post('/programs', (req, res) => {
 
 // GET /api/cashbox/programs/earnings - Get all programs with earnings
 // NOTE: This route must come BEFORE /programs/:id to avoid matching 'earnings' as an id
-router.get('/programs/earnings', (req, res) => {
-  const db = getDb();
-  db.all(
-    `SELECT p.*, COALESCE(SUM(pe.amount), 0) as total_earnings
-     FROM cashbox_programs p
-     LEFT JOIN program_earnings pe ON p.id = pe.program_id
-     WHERE p.active = 1
-     GROUP BY p.id
-     ORDER BY p.name`,
-    [],
-    (err, rows) => {
-      if (err) {
-        return res.status(500).json({ error: 'Database error' });
-      }
-      res.json(rows);
-    }
-  );
+// total_earnings is the live balance (program_earnings stopped being written in Jan 2026)
+router.get('/programs/earnings', async (req, res) => {
+  try {
+    const rows = await all(
+      `SELECT p.*, COALESCE(p.balance, 0) as total_earnings
+       FROM cashbox_programs p WHERE p.active = 1 ORDER BY p.name`
+    );
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
 });
 
-// GET /api/cashbox/programs/:id - Get program details with earnings
-router.get('/programs/:id', (req, res) => {
-  const { id } = req.params;
-  const db = getDb();
+// GET /api/cashbox/programs/:id - Program with its money history
+router.get('/programs/:id', async (req, res) => {
+  try {
+    const h = await programLedger.history(req.params.id);
+    if (!h) return res.status(404).json({ error: 'Program not found' });
+    res.json({ ...h.program, total_earnings: h.balance, unrecorded: h.unrecorded, earnings_history: h.history });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
 
-  db.get(
-    `SELECT p.*, COALESCE(SUM(pe.amount), 0) as total_earnings
-     FROM cashbox_programs p
-     LEFT JOIN program_earnings pe ON p.id = pe.program_id
-     WHERE p.id = ?
-     GROUP BY p.id`,
-    [id],
-    (err, row) => {
-      if (err) {
-        return res.status(500).json({ error: 'Database error' });
-      }
-      if (!row) {
-        return res.status(404).json({ error: 'Program not found' });
-      }
+// GET /api/cashbox/programs/:id/earnings - same as above (used by the program log)
+router.get('/programs/:id/earnings', async (req, res) => {
+  try {
+    const h = await programLedger.history(req.params.id);
+    if (!h) return res.status(404).json({ error: 'Program not found' });
+    res.json({ ...h.program, total_earnings: h.balance, unrecorded: h.unrecorded, earnings_history: h.history });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
 
-      // Get earnings history
-      db.all(
-        `SELECT pe.*, cs.name as session_name
-         FROM program_earnings pe
-         LEFT JOIN concession_sessions cs ON pe.session_id = cs.id
-         WHERE pe.program_id = ?
-         ORDER BY pe.created_at DESC`,
-        [id],
-        (err, history) => {
-          if (err) {
-            return res.status(500).json({ error: 'Database error' });
-          }
-          res.json({ ...row, earnings_history: history });
-        }
+// PUT /api/cashbox/programs/:id - Rename a program
+router.put('/programs/:id', async (req, res) => {
+  const { name } = req.body;
+  if (!name || !name.trim()) return res.status(400).json({ error: 'Program name is required' });
+  try {
+    const r = await run('UPDATE cashbox_programs SET name = ? WHERE id = ?', [name.trim(), req.params.id]);
+    if (r.changes === 0) return res.status(404).json({ error: 'Program not found' });
+    res.json({ success: true });
+  } catch (err) {
+    if (String(err.message).includes('UNIQUE')) return res.status(400).json({ error: 'Program name already exists' });
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+// DELETE /api/cashbox/programs/:id - Deactivate a program (its money and history are kept)
+router.delete('/programs/:id', async (req, res) => {
+  try {
+    const r = await run('UPDATE cashbox_programs SET active = 0 WHERE id = ?', [req.params.id]);
+    if (r.changes === 0) return res.status(404).json({ error: 'Program not found' });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+// POST /api/cashbox/programs/:id/transaction - Deposit to or withdraw from a program,
+// or record_existing: document money already in the balance (e.g. an opening
+// balance) without moving it. It can only explain what no record explains yet.
+router.post('/programs/:id/transaction', async (req, res) => {
+  const { type, amount, description } = req.body;
+  if (!['withdraw', 'deposit', 'record_existing'].includes(type)) {
+    return res.status(400).json({ error: 'Transaction type must be "withdraw", "deposit" or "record_existing"' });
+  }
+  const numAmount = Math.round(parseFloat(amount) * 100) / 100;
+  if (!(numAmount > 0)) return res.status(400).json({ error: 'Amount must be a positive number' });
+  if (type !== 'deposit' && !(description && String(description).trim())) {
+    return res.status(400).json({ error: 'Say what this is for, so it can be traced later' });
+  }
+
+  try {
+    const program = await get('SELECT * FROM cashbox_programs WHERE id = ?', [req.params.id]);
+    if (!program) return res.status(404).json({ error: 'Program not found' });
+
+    if (type === 'record_existing') {
+      const h = await programLedger.history(program.id);
+      if (numAmount > Math.abs(h.unrecorded) + 0.005) {
+        return res.status(400).json({ error: `Only $${Math.abs(h.unrecorded).toFixed(2)} of this balance is unexplained` });
+      }
+      const signedExisting = h.unrecorded < 0 ? -numAmount : numAmount;
+      await run(
+        `INSERT INTO program_transactions (program_id, transaction_type, amount, description, created_by)
+         VALUES (?, 'record_existing', ?, ?, ?)`,
+        [program.id, signedExisting, String(description).trim(), req.user?.name || req.user?.studentId || null]
       );
+      return res.json({ success: true, type, amount: numAmount, newTotal: programLedger.round2(program.balance), description });
     }
-  );
+
+    const signed = type === 'withdraw' ? -numAmount : numAmount;
+    if (type === 'withdraw' && (program.balance || 0) < numAmount) {
+      return res.status(400).json({ error: `Insufficient funds. Available: $${(program.balance || 0).toFixed(2)}` });
+    }
+    await transaction(async ({ run: txRun }) => {
+      await txRun('UPDATE cashbox_programs SET balance = COALESCE(balance, 0) + ? WHERE id = ?', [signed, program.id]);
+      await txRun(
+        `INSERT INTO program_transactions (program_id, transaction_type, amount, description, created_by)
+         VALUES (?, ?, ?, ?, ?)`,
+        [program.id, type, signed, description ? String(description).trim() : null, req.user?.name || req.user?.studentId || null]
+      );
+    });
+    const after = await get('SELECT balance FROM cashbox_programs WHERE id = ?', [program.id]);
+    res.json({ success: true, type, amount: numAmount, newTotal: programLedger.round2(after.balance), description: description || null });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
 });
 
 // ==================== CONCESSION SESSIONS ====================
@@ -569,6 +623,192 @@ router.post('/sessions/:id/end-practice', (req, res) => {
       });
     });
   });
+});
+
+// ==================== PROFIT DISTRIBUTION ====================
+// Session close credits the whole profit to the session's program. Distributing
+// moves part of it from that program to others; it never creates money.
+
+router.get('/sessions/:id/distributions', async (req, res) => {
+  try {
+    res.json(await all(
+      `SELECT pd.*, p.name as program_name FROM profit_distributions pd
+       JOIN cashbox_programs p ON pd.program_id = p.id
+       WHERE pd.session_id = ? ORDER BY pd.created_at DESC`,
+      [req.params.id]
+    ));
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+router.post('/sessions/:id/distribute', async (req, res) => {
+  const { distributions, distributedBy } = req.body;
+  const parts = (Array.isArray(distributions) ? distributions : [])
+    .map((d) => ({ programId: parseInt(d.programId), amount: Math.round(parseFloat(d.amount) * 100) / 100 }))
+    .filter((d) => d.programId && d.amount > 0);
+  if (parts.length === 0) return res.status(400).json({ error: 'Distributions are required' });
+
+  try {
+    const session = await get('SELECT * FROM concession_sessions WHERE id = ?', [req.params.id]);
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+    if (session.status !== 'closed') return res.status(400).json({ error: 'Session must be closed before distributing profit' });
+    const existing = await get('SELECT COUNT(*) as n FROM profit_distributions WHERE session_id = ?', [session.id]);
+    if (existing.n > 0) return res.status(400).json({ error: 'Profit has already been distributed for this session' });
+
+    const total = Math.round(parts.reduce((t, d) => t + d.amount, 0) * 100) / 100;
+    if (total > (session.profit || 0) + 0.005) {
+      return res.status(400).json({ error: `Cannot distribute $${total.toFixed(2)}: session profit is $${(session.profit || 0).toFixed(2)}` });
+    }
+    for (const d of parts) {
+      if (!(await get('SELECT id FROM cashbox_programs WHERE id = ?', [d.programId]))) {
+        return res.status(400).json({ error: `Program ${d.programId} not found` });
+      }
+    }
+
+    const by = distributedBy || req.user?.name || '';
+    await transaction(async ({ run: txRun }) => {
+      for (const d of parts) {
+        await txRun(
+          'INSERT INTO profit_distributions (session_id, program_id, amount, distributed_by) VALUES (?, ?, ?, ?)',
+          [session.id, d.programId, d.amount, by]
+        );
+        if (d.programId === session.program_id) continue; // stays where it already is
+        await txRun('UPDATE cashbox_programs SET balance = COALESCE(balance, 0) - ? WHERE id = ?', [d.amount, session.program_id]);
+        await txRun('UPDATE cashbox_programs SET balance = COALESCE(balance, 0) + ? WHERE id = ?', [d.amount, d.programId]);
+        await txRun(
+          `INSERT INTO program_transactions (program_id, transaction_type, amount, session_id, description, created_by)
+           VALUES (?, 'distribution_out', ?, ?, ?, ?), (?, 'distribution_in', ?, ?, ?, ?)`,
+          [session.program_id, -d.amount, session.id, session.name, by,
+           d.programId, d.amount, session.id, session.name, by]
+        );
+      }
+    });
+    res.json({ success: true, distributions: parts });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+router.delete('/sessions/:id/distributions', async (req, res) => {
+  try {
+    const session = await get('SELECT * FROM concession_sessions WHERE id = ?', [req.params.id]);
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+    const rows = await all('SELECT * FROM profit_distributions WHERE session_id = ?', [session.id]);
+    await transaction(async ({ run: txRun }) => {
+      for (const d of rows) {
+        if (d.program_id === session.program_id) continue;
+        await txRun('UPDATE cashbox_programs SET balance = COALESCE(balance, 0) + ? WHERE id = ?', [d.amount, session.program_id]);
+        await txRun('UPDATE cashbox_programs SET balance = COALESCE(balance, 0) - ? WHERE id = ?', [d.amount, d.program_id]);
+      }
+      await txRun(
+        "DELETE FROM program_transactions WHERE session_id = ? AND transaction_type IN ('distribution_in', 'distribution_out')",
+        [session.id]
+      );
+      await txRun('DELETE FROM profit_distributions WHERE session_id = ?', [session.id]);
+    });
+    res.json({ success: true, deleted: rows.length });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+// ==================== PROGRAM CHARGES ====================
+// Comps/discounts an operator charged to another program at the register.
+
+router.get('/program-charges', async (req, res) => {
+  const { programId, limit = 100 } = req.query;
+  try {
+    const params = [];
+    let where = '';
+    if (programId) { where = 'WHERE pc.from_program_id = ?'; params.push(String(programId)); }
+    params.push(parseInt(limit) || 100);
+    res.json(await all(
+      `SELECT pc.*, p.name as program_name, s.name as session_name
+       FROM program_charges pc
+       LEFT JOIN cashbox_programs p ON CAST(pc.from_program_id AS INTEGER) = p.id
+       LEFT JOIN concession_sessions s ON pc.session_id = s.id
+       ${where} ORDER BY pc.created_at DESC LIMIT ?`,
+      params
+    ));
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+router.get('/program-charges/summary', async (req, res) => {
+  try {
+    res.json(await all(
+      `SELECT p.id as program_id, p.name as program_name, COUNT(pc.id) as charge_count,
+              COALESCE(SUM(pc.amount), 0) as total_charged,
+              COALESCE(SUM(CASE WHEN pc.charge_type = 'comp' THEN pc.amount ELSE 0 END), 0) as total_comps,
+              COALESCE(SUM(CASE WHEN pc.charge_type = 'discount' THEN pc.amount ELSE 0 END), 0) as total_discounts
+       FROM cashbox_programs p
+       LEFT JOIN program_charges pc ON CAST(pc.from_program_id AS INTEGER) = p.id
+       GROUP BY p.id ORDER BY total_charged DESC`
+    ));
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+// ==================== REIMBURSEMENT ====================
+// What the people who bought stock are owed, from the reimbursement ledger:
+//   owed      = cogs_owed (cost of goods sold, posted at close and on re-costing)
+//             - losses the purchaser absorbed (asb_loss, loss_offset)
+//   received  = Zelle sales + CashApp withdrawals + cash paid from the cashbox
+
+router.get('/reimbursement', async (req, res) => {
+  try {
+    const rows = await all('SELECT entry_type, COALESCE(SUM(amount), 0) as total FROM reimbursement_ledger GROUP BY entry_type');
+    const t = Object.fromEntries(rows.map((r) => [r.entry_type, r.total]));
+    const r2 = programLedger.round2;
+    const totalCogsOwed = r2(t.cogs_owed || 0);
+    const asbLosses = r2((t.asb_loss || 0) - (t.loss_offset || 0)); // loss_offset is stored negative
+    const grossOwed = r2(totalCogsOwed - asbLosses);
+    const zelleReceived = r2(t.zelle_received || 0);
+    const cashappWithdrawn = r2(t.cashapp_withdrawal || 0);
+    const cashboxReimbursed = r2(t.cashbox_reimbursement || 0);
+    const totalReceived = r2(zelleReceived + cashappWithdrawn + cashboxReimbursed);
+    res.json({
+      totalCogsOwed, asbLosses, grossOwed, zelleReceived, cashappWithdrawn, cashboxReimbursed,
+      totalReceived, remaining: r2(grossOwed - totalReceived)
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+router.get('/reimbursement/ledger', async (req, res) => {
+  try {
+    res.json(await all(
+      `SELECT rl.*, s.name as session_name FROM reimbursement_ledger rl
+       LEFT JOIN concession_sessions s ON rl.session_id = s.id
+       ORDER BY rl.created_at DESC, rl.id DESC LIMIT ?`,
+      [parseInt(req.query.limit) || 100]
+    ));
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+// Record money paid back to the purchaser (or a manual correction to what is owed)
+router.post('/reimbursement/record', async (req, res) => {
+  const { entryType, amount, sessionId, referenceId, notes } = req.body;
+  const validTypes = ['cogs_owed', 'asb_loss', 'zelle_received', 'cashapp_withdrawal', 'cashbox_reimbursement'];
+  if (!validTypes.includes(entryType)) return res.status(400).json({ error: 'Invalid entry type' });
+  const num = Math.round(parseFloat(amount) * 100) / 100;
+  if (!(num > 0)) return res.status(400).json({ error: 'Amount must be positive' });
+  if (!(notes && String(notes).trim())) return res.status(400).json({ error: 'Add a note saying what this is, so it can be traced later' });
+  try {
+    const r = await run(
+      `INSERT INTO reimbursement_ledger (entry_type, amount, session_id, reference_id, notes) VALUES (?, ?, ?, ?, ?)`,
+      [entryType, num, sessionId || null, referenceId || null, String(notes).trim()]
+    );
+    res.json({ success: true, id: r.lastID });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
 });
 
 module.exports = router;
