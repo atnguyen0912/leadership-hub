@@ -6,6 +6,7 @@ export { default as CashboxSection } from './CashboxSection';
 export { default as ProgramsListSection } from './ProgramsListSection';
 export { default as InventoryStockSection } from './InventoryStockSection';
 export { default as ReimbursementSection } from './ReimbursementSection';
+export { default as BooksCheckSection } from './BooksCheckSection';
 export { default as CashAppSection } from './CashAppSection';
 export { default as LossesSection } from './LossesSection';
 export { default as ProgramsEarningsSection } from './ProgramsEarningsSection';

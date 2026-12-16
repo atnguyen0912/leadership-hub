@@ -3,11 +3,21 @@ const router = express.Router();
 const fs = require('fs');
 const path = require('path');
 const { getDb } = require('../database');
+const { runBooksCheck } = require('../utils/booksCheck');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '../../data/leadership-hub.db');
 const DATA_DIR = path.dirname(DB_PATH);
 
 // POST /api/admin/archive-year - Archive data before a cutoff date and reset
+// GET /api/admin/books-check - Read-only audit of cost, profit and reimbursement
+router.get('/books-check', async (req, res) => {
+  try {
+    res.json(await runBooksCheck());
+  } catch (err) {
+    res.status(500).json({ error: 'Books check failed: ' + err.message });
+  }
+});
+
 router.post('/archive-year', (req, res) => {
   const { confirmPhrase, cutoffDate } = req.body;
 
