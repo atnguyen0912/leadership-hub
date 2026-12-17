@@ -152,10 +152,10 @@ describe('CSV export', () => {
 
     expect(lines[0]).toBe(
       'Rank,Name,Student ID,Status,Role,School Year,Total Hours,Total Time,Entries,Days Served,'
-      + 'First Date,Last Date,Poster Making Hours,Event Planning Hours,Concessions Hours,Other Hours'
+      + 'First Date,Last Date,Poster Making Hours,Event Planning Hours,Concessions Hours,Spirit Week Hours,Other Hours'
     );
     expect(lines).toHaveLength(4);
-    expect(lines[1]).toBe('1,Avery Nguyen,1001,Active,Lead — Spirit,2025-26,6.50,6h 30m,2,2,2025-09-12,2025-10-03,2.50,0.00,4.00,0.00');
+    expect(lines[1]).toBe('1,Avery Nguyen,1001,Active,Lead — Spirit,2025-26,6.50,6h 30m,2,2,2025-09-12,2025-10-03,2.50,0.00,4.00,0.00,0.00');
   });
 
   it('quotes fields containing commas or quotes', () => {

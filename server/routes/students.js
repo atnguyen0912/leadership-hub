@@ -169,8 +169,11 @@ router.post('/upload-csv', upload.single('file'), (req, res) => {
 // Set student lead status and type
 router.post('/:studentId/set-lead', (req, res) => {
   const { studentId } = req.params;
-  const { leadType } = req.body; // 'events', 'concessions', or null to remove
+  const { leadType } = req.body; // 'spirit_week', 'concessions', or null to remove
   const db = getDb();
+  if (leadType && !['spirit_week', 'concessions'].includes(leadType)) {
+    return res.status(400).json({ error: 'Lead type must be spirit_week or concessions' });
+  }
 
   db.get('SELECT * FROM students WHERE student_id = ?', [studentId], (err, student) => {
     if (err) {

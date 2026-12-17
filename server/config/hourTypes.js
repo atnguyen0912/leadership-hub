@@ -10,6 +10,7 @@ const HOUR_TYPES = [
   { value: 'poster_making', label: 'Poster Making' },
   { value: 'event_planning', label: 'Event Planning' },
   { value: 'concessions', label: 'Concessions' },
+  { value: 'spirit_week', label: 'Spirit Week' },
   { value: 'other', label: 'Other' }
 ];
 

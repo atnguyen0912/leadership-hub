@@ -432,7 +432,7 @@ function ManageStudents() {
         throw new Error(data.error || 'Failed to update lead status');
       }
 
-      const typeLabel = leadType === 'events' ? 'Events Lead' :
+      const typeLabel = leadType === 'spirit_week' ? 'Spirit Week Lead' :
                         leadType === 'concessions' ? 'Concessions Lead' : 'Regular Student';
       setSuccess(`Updated to ${typeLabel} successfully!`);
       fetchStudents();
@@ -445,13 +445,13 @@ function ManageStudents() {
 
   const getLeadTypeLabel = (student) => {
     if (!student.is_lead || !student.lead_type) return null;
-    if (student.lead_type === 'events') return 'Events';
+    if (student.lead_type === 'spirit_week') return 'Spirit Week';
     if (student.lead_type === 'concessions') return 'Concessions';
     return student.lead_type;
   };
 
   const getLeadTypeColor = (leadType) => {
-    if (leadType === 'events') return 'var(--color-info)';
+    if (leadType === 'spirit_week') return 'var(--color-info)';
     if (leadType === 'concessions') return 'var(--color-primary)';
     return 'var(--color-text-muted)';
   };
@@ -1010,7 +1010,7 @@ function ManageStudents() {
                             }}
                           >
                             <option value="">None</option>
-                            <option value="events">Events Lead</option>
+                            <option value="spirit_week">Spirit Week Lead</option>
                             <option value="concessions">Concessions Lead</option>
                           </select>
                         </td>

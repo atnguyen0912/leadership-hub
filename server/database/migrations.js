@@ -709,6 +709,41 @@ const migrations = [
       });
     })
   }
+  ,
+  {
+    // Events with sign-up shifts (routes/events.js). Event types: spirit_week,
+    // concessions. Attendance confirmed by a manager logs the hours (hours_id).
+    // "events" leads become spirit week leads.
+    name: '031_event_shifts_and_signups',
+    run: (db) => new Promise((resolve, reject) => {
+      const fail = (err) => { if (err && !/duplicate column/.test(err.message)) reject(err); };
+      db.serialize(() => {
+        db.run("ALTER TABLE events ADD COLUMN event_type TEXT DEFAULT 'concessions'", fail);
+        db.run(`CREATE TABLE IF NOT EXISTS event_shifts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          event_id INTEGER NOT NULL,
+          shift_date DATE NOT NULL,
+          time_in TEXT NOT NULL,
+          time_out TEXT NOT NULL,
+          capacity INTEGER NOT NULL DEFAULT 1,
+          label TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`, fail);
+        db.run(`CREATE TABLE IF NOT EXISTS shift_signups (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          shift_id INTEGER NOT NULL,
+          student_id TEXT NOT NULL,
+          signed_up_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          attended INTEGER,
+          hours_id INTEGER,
+          confirmed_by TEXT,
+          confirmed_at DATETIME,
+          UNIQUE(shift_id, student_id)
+        )`, fail);
+        db.run("UPDATE students SET lead_type = 'spirit_week' WHERE lead_type = 'events'", (err) => (err ? reject(err) : resolve()));
+      });
+    })
+  }
 ];
 
 /**
