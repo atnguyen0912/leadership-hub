@@ -51,7 +51,8 @@ app.use(express.json());
 app.use('/api/auth', authRoutes);
 
 // Protected routes (require authentication)
-app.use('/api/students', authenticateToken, studentsRoutes);
+// Student records are managed by admins only (students sign in with just their ID)
+app.use('/api/students', authenticateToken, requireAdmin, studentsRoutes);
 app.use('/api/hours', authenticateToken, hoursRoutes);
 app.use('/api/menu', authenticateToken, menuRoutes);
 app.use('/api/orders', authenticateToken, ordersRoutes);

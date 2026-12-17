@@ -123,10 +123,11 @@ describe('Protected Routes', () => {
 
 describe('Admin-Only Routes', () => {
   it('should return 403 for non-admin user', async () => {
+    // Students use /api/cashbox/sessions (Concessions page); student records are admin-only
     const token = generateToken({ id: 1, type: 'student' });
 
     const res = await request(app)
-      .get('/api/cashbox/sessions')
+      .get('/api/students')
       .set('Authorization', `Bearer ${token}`);
 
     expect(res.status).toBe(403);

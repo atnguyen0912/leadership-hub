@@ -5,6 +5,7 @@ const { getDb } = require('../database');
 const { fetchReport, summaryCSV, detailCSV, entryList } = require('../utils/hoursReport');
 const { fetchGroups, groupsCSV, GROUP_MODES, SORTS } = require('../utils/hoursGroups');
 const { HOUR_TYPES } = require('../config/hourTypes');
+const schoolYear = require('../utils/schoolYear');
 
 const router = express.Router();
 
@@ -16,6 +17,22 @@ const reportScope = (req) => (req.user.type === 'admin'
 
 const upload = multer({ storage: multer.memoryStorage() });
 
+// Access: students sign in with only their student ID, so a student may only
+// read and change their own hours. Everything else is for admins.
+const isAdmin = (req) => req.user && req.user.type === 'admin';
+const ownOrAdmin = (req, studentId) => isAdmin(req) || (req.user && String(req.user.studentId) === String(studentId));
+const adminOnly = (req, res, next) => (isAdmin(req) ? next() : res.status(403).json({ error: 'Admin access required' }));
+const forbidden = (res) => res.status(403).json({ error: 'You can only see and change your own hours' });
+// Load an hour entry and check it belongs to the signed-in student (or admin)
+const ownEntry = (req, res, next) => {
+  getDb().get('SELECT student_id FROM hours WHERE id = ?', [req.params.id], (err, row) => {
+    if (err) return res.status(500).json({ error: 'Database error' });
+    if (!row) return res.status(404).json({ error: 'Entry not found' });
+    if (!ownOrAdmin(req, row.student_id)) return forbidden(res);
+    next();
+  });
+};
+
 // Helper function to calculate hours between two times
 const calculateHours = (timeIn, timeOut) => {
   const [inH, inM] = timeIn.split(':').map(Number);
@@ -26,6 +43,7 @@ const calculateHours = (timeIn, timeOut) => {
 // Get stats for a specific student
 router.get('/stats/:studentId', (req, res) => {
   const { studentId } = req.params;
+  if (!ownOrAdmin(req, studentId)) return forbidden(res);
   const db = getDb();
 
   db.all(
@@ -46,11 +64,19 @@ router.get('/stats/:studentId', (req, res) => {
       let totalHours = 0;
       let weekHours = 0;
       let monthHours = 0;
+      let yearHours = 0;
+      let yearEntries = 0;
       let totalEntries = rows.length;
+      // Students see the current school year (Aug 1 - Jul 31) first
+      const currentYear = schoolYear.currentLabel(now);
 
       rows.forEach(row => {
         const hours = calculateHours(row.time_in, row.time_out);
         totalHours += hours;
+        if (schoolYear.labelForDate(row.date) === currentYear) {
+          yearHours += hours;
+          yearEntries += 1;
+        }
 
         const entryDate = new Date(row.date);
         if (entryDate >= startOfWeek) {
@@ -65,14 +91,17 @@ router.get('/stats/:studentId', (req, res) => {
         totalHours: Math.round(totalHours * 100) / 100,
         weekHours: Math.round(weekHours * 100) / 100,
         monthHours: Math.round(monthHours * 100) / 100,
-        totalEntries
+        totalEntries,
+        schoolYear: currentYear,
+        yearHours: Math.round(yearHours * 100) / 100,
+        yearEntries
       });
     }
   );
 });
 
 // Get stats for all students (admin)
-router.get('/stats', (req, res) => {
+router.get('/stats', adminOnly, (req, res) => {
   const db = getDb();
 
   db.all(
@@ -236,7 +265,7 @@ router.get('/report', async (req, res) => {
 //   format=csv      one row per block, ready to mail-merge
 //
 // Students get only their own blocks (see reportScope).
-router.get('/groups', async (req, res) => {
+router.get('/groups', adminOnly, async (req, res) => {
   const { year, hourType = '', mode, maxGapDays, minHours, minDays, sort, format = 'json' } = req.query;
 
   try {
@@ -271,6 +300,7 @@ router.get('/groups', async (req, res) => {
 // Get hours for a specific student
 router.get('/student/:studentId', (req, res) => {
   const { studentId } = req.params;
+  if (!ownOrAdmin(req, studentId)) return forbidden(res);
   const db = getDb();
 
   db.all(
@@ -286,7 +316,7 @@ router.get('/student/:studentId', (req, res) => {
 });
 
 // Get all hours (for admin)
-router.get('/all', (req, res) => {
+router.get('/all', adminOnly, (req, res) => {
   const db = getDb();
 
   db.all(
@@ -308,6 +338,7 @@ router.get('/all', (req, res) => {
 router.post('/', (req, res) => {
   const { studentId, date, timeIn, timeOut, item, hourType } = req.body;
   const db = getDb();
+  if (studentId && !ownOrAdmin(req, studentId)) return forbidden(res);
 
   if (!studentId || !date || !timeIn || !timeOut) {
     return res.status(400).json({ error: 'All fields are required' });
@@ -346,7 +377,7 @@ router.post('/', (req, res) => {
 });
 
 // Update an hour entry
-router.put('/:id', (req, res) => {
+router.put('/:id', ownEntry, (req, res) => {
   const { id } = req.params;
   const { date, timeIn, timeOut, item, hourType } = req.body;
   const db = getDb();
@@ -377,7 +408,7 @@ router.put('/:id', (req, res) => {
 });
 
 // Delete an hour entry
-router.delete('/:id', (req, res) => {
+router.delete('/:id', ownEntry, (req, res) => {
   const { id } = req.params;
   const db = getDb();
 
@@ -443,7 +474,7 @@ const normalizeDate = (date) => {
 };
 
 // Upload CSV of hours with smart duplicate handling
-router.post('/upload-csv', upload.single('file'), (req, res) => {
+router.post('/upload-csv', adminOnly, upload.single('file'), (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'No file uploaded' });
   }
@@ -610,7 +641,7 @@ router.post('/upload-csv', upload.single('file'), (req, res) => {
 });
 
 // Resolve a conflict by choosing which entry to keep
-router.post('/resolve-conflict', (req, res) => {
+router.post('/resolve-conflict', adminOnly, (req, res) => {
   const { existingId, action, newData } = req.body;
   // action: 'keep-existing', 'use-new', or 'keep-both'
 
