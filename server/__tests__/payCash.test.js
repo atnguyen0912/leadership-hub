@@ -33,15 +33,16 @@ beforeEach(async () => {
     CREATE TABLE cashbox_programs (id INTEGER PRIMARY KEY, name TEXT, balance REAL DEFAULT 0, active INTEGER DEFAULT 1);
     INSERT INTO cashbox_programs (id, name, balance) VALUES (1, 'Football', 300), (2, 'Track', 0);
     CREATE TABLE concession_sessions (id INTEGER PRIMARY KEY, name TEXT, program_id INTEGER, status TEXT, is_test INTEGER DEFAULT 0,
-      profit REAL, end_total REAL, closed_at DATETIME, created_at DATETIME);
+      profit REAL, end_total REAL, closed_at DATETIME, created_at DATETIME, bulk_cogs REAL DEFAULT 0);
     -- Game 2 was held last but closed first: cash on hand must come from Game 2
-    INSERT INTO concession_sessions VALUES (1, 'Game 1', 1, 'closed', 0, 100, 400, '2026-12-09 20:00:00', '2026-12-01 17:00:00'),
+    INSERT INTO concession_sessions (id, name, program_id, status, is_test, profit, end_total, closed_at, created_at) VALUES (1, 'Game 1', 1, 'closed', 0, 100, 400, '2026-12-09 20:00:00', '2026-12-01 17:00:00'),
                                            (2, 'Game 2', 1, 'closed', 0, 200, 700, '2026-12-08 20:00:00', '2026-12-08 17:00:00'),
     -- last school year: not part of this year's deposits
                                            (3, 'Old game', 1, 'closed', 0, 999, 50, '2026-05-01 20:00:00', '2026-05-01 17:00:00');
     CREATE TABLE program_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, program_id INTEGER, transaction_type TEXT, amount REAL,
       session_id INTEGER, reference_id INTEGER, description TEXT, created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE losses (id INTEGER PRIMARY KEY, amount REAL, settled_to TEXT, settled_at DATETIME, created_at DATETIME);
+    CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, session_id INTEGER, subtotal REAL, final_total REAL, cogs_total REAL);
     CREATE TABLE deposits (id INTEGER PRIMARY KEY AUTOINCREMENT, deposit_date DATE NOT NULL, total REAL NOT NULL, notes TEXT,
       created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE deposit_items (id INTEGER PRIMARY KEY AUTOINCREMENT, deposit_id INTEGER NOT NULL, program_id INTEGER NOT NULL, amount REAL NOT NULL);
@@ -58,7 +59,11 @@ test('deposit summary: cash from the last close, profit waiting per program, flo
   expect(r.body.toDeposit).toBe(300);
   expect(r.body.payPurchaser).toBe(130);
   expect(r.body.availableToDeposit).toBe(700 - 200 - 130);
-  expect(r.body.programs.find((p) => p.name === 'Football').undeposited).toBe(300);
+  const football = r.body.programs.find((p) => p.name === 'Football');
+  expect(football.undeposited).toBe(300);
+  // The sessions behind it, this school year only (the May game is left out)
+  expect(football.sessions.map((x) => x.name)).toEqual(['Game 1', 'Game 2']);
+  expect(football.sessions.reduce((t, x) => t + x.profit, 0)).toBe(300);
 });
 
 test('a deposit lowers waiting profit and cash on hand, a past-dated one only the waiting profit, and undo restores it', async () => {

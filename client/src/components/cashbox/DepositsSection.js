@@ -20,6 +20,7 @@ function DepositsSection({ onChanged }) {
   const [summary, setSummary] = useState(null);
   const [deposits, setDeposits] = useState([]);
   const [amounts, setAmounts] = useState({});
+  const [open, setOpen] = useState({});
   const [date, setDate] = useState(today());
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
@@ -135,9 +136,20 @@ function DepositsSection({ onChanged }) {
             </thead>
             <tbody>
               {programs.map((p) => (
-                <tr key={p.programId}>
+                <React.Fragment key={p.programId}>
+                <tr>
                   <td>
                     {p.name}
+                    {(p.sessions.length > 0 || p.adjustments.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => setOpen((o) => ({ ...o, [p.programId]: !o[p.programId] }))}
+                        style={{ display: 'block', background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: '11px', color: 'var(--color-primary)' }}
+                      >
+                        {open[p.programId] ? '▾' : '▸'} {p.sessions.length} session{p.sessions.length === 1 ? '' : 's'}
+                        {p.adjustments.length > 0 ? ` + ${p.adjustments.length} other` : ''}
+                      </button>
+                    )}
                     {p.lastDeposit && <div style={{ fontSize: '11px', color: 'var(--color-text-subtle)' }}>last deposit {p.lastDeposit}</div>}
                   </td>
                   <td style={{ textAlign: 'right' }}>{formatCurrency(p.earned)}</td>
@@ -155,6 +167,43 @@ function DepositsSection({ onChanged }) {
                     />
                   </td>
                 </tr>
+                {open[p.programId] && (
+                  <tr>
+                    <td colSpan={5} style={{ padding: '0 0 10px 16px', background: 'var(--color-bg-subtle, transparent)' }}>
+                      <table style={{ width: '100%', fontSize: '12px' }}>
+                        <thead>
+                          <tr>
+                            <th>Date</th><th>Session</th>
+                            <th style={{ textAlign: 'right' }}>Sales</th>
+                            <th style={{ textAlign: 'right' }}>Cost</th>
+                            <th style={{ textAlign: 'right' }}>Profit</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {p.sessions.map((x) => (
+                            <tr key={`s${x.id}`}>
+                              <td>{x.date}</td><td>{x.name}</td>
+                              <td style={{ textAlign: 'right' }}>{formatCurrency(x.revenue)}</td>
+                              <td style={{ textAlign: 'right' }}>−{formatCurrency(x.cost)}</td>
+                              <td style={{ textAlign: 'right' }}>{formatCurrency(x.profit)}</td>
+                            </tr>
+                          ))}
+                          {p.adjustments.map((a, i) => (
+                            <tr key={`a${i}`}>
+                              <td>{a.date}</td><td colSpan={3}>{a.label}{a.description ? ` — ${a.description}` : ''}</td>
+                              <td style={{ textAlign: 'right' }}>{formatCurrency(a.amount)}</td>
+                            </tr>
+                          ))}
+                          <tr style={{ fontWeight: 'bold' }}>
+                            <td colSpan={4}>Earned this school year</td>
+                            <td style={{ textAlign: 'right' }}>{formatCurrency(p.earned)}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </td>
+                  </tr>
+                )}
+                </React.Fragment>
               ))}
             </tbody>
           </table>

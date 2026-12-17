@@ -47,7 +47,33 @@ async function undepositedByProgram(since = yearStart()) {
      FROM cashbox_programs p ORDER BY p.name`,
     [since, since, since, since]
   );
+  // What makes up each program's balance, for checking it line by line
+  const sessions = await all(
+    `SELECT cs.id, cs.program_id, cs.name, date(cs.created_at) as held, cs.profit,
+            COALESCE(cs.bulk_cogs, 0) as bulk,
+            (SELECT COALESCE(SUM(COALESCE(o.final_total, o.subtotal)), 0) FROM orders o WHERE o.session_id = cs.id) as revenue,
+            (SELECT COALESCE(SUM(COALESCE(o.cogs_total, 0)), 0) FROM orders o WHERE o.session_id = cs.id) as cogs
+     FROM concession_sessions cs WHERE ${LIVE} AND date(cs.created_at) >= ? ORDER BY cs.created_at`,
+    [since]
+  );
+  const moves = await all(
+    `SELECT pt.program_id, pt.transaction_type as type, pt.amount, pt.description,
+            date(COALESCE(ss.created_at, pt.created_at)) as day
+     FROM program_transactions pt LEFT JOIN concession_sessions ss ON ss.id = pt.session_id
+     WHERE pt.transaction_type IN ('distribution_in', 'distribution_out', 'supply')
+       AND date(COALESCE(ss.created_at, pt.created_at)) >= ? ORDER BY day`,
+    [since]
+  );
+  const MOVE_LABEL = { distribution_in: 'Profit split in', distribution_out: 'Profit split out', supply: 'Supplies' };
+
   return rows.map((r) => ({
+    sessions: sessions.filter((x) => x.program_id === r.id).map((x) => ({
+      id: x.id, name: x.name, date: x.held,
+      revenue: round2(x.revenue), cost: round2(x.cogs + x.bulk), profit: round2(x.profit)
+    })),
+    adjustments: moves.filter((m) => m.program_id === r.id).map((m) => ({
+      date: m.day, label: MOVE_LABEL[m.type], description: m.description, amount: round2(m.amount)
+    })),
     programId: r.id,
     name: r.name,
     active: r.active,
