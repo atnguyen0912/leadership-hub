@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { itemCosts } = require('../utils/itemCosts');
 const fs = require('fs');
 const path = require('path');
 const { getDb } = require('../database');
@@ -61,6 +62,8 @@ router.get('/all', (req, res) => {
             console.error('Error fetching components:', compErr);
             components = [];
           }
+          // Last known unit cost and receipt-needed counts (utils/itemCosts.js)
+          itemCosts().catch(() => new Map()).then((costs) => {
 
           const topLevel = rows.filter(item => item.parent_id === null);
           const subItems = rows.filter(item => item.parent_id !== null);
@@ -70,13 +73,15 @@ router.get('/all', (req, res) => {
             components: components.filter(c => c.menu_item_id === item.id)
           });
 
+          const withCost = (item) => ({ ...item, ...(costs.get(item.id) || {}) });
           const menuItems = topLevel.map(item => ({
-            ...attachComponents(item),
+            ...withCost(attachComponents(item)),
             hasSubMenu: item.price === null,
-            subItems: subItems.filter(sub => sub.parent_id === item.id).map(attachComponents)
+            subItems: subItems.filter(sub => sub.parent_id === item.id).map((sub) => withCost(attachComponents(sub)))
           }));
 
           res.json(menuItems);
+          });
         }
       );
     }

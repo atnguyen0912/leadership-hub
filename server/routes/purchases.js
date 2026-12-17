@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { getDb } = require('../database');
 const supplyCharges = require('../utils/supplyCharges');
+const { receiptsNeeded } = require('../utils/itemCosts');
 
 // Get all purchases
 router.get('/', (req, res) => {
@@ -42,6 +43,15 @@ router.get('/last-quantity/:menuItemId', (req, res) => {
       res.json(row || { quantity: null, purchase_date: null });
     }
   );
+});
+
+// GET /api/purchases/receipts-needed - items sold with no receipt covering them
+router.get('/receipts-needed', async (req, res) => {
+  try {
+    res.json(await receiptsNeeded());
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
 });
 
 // Get single purchase with items

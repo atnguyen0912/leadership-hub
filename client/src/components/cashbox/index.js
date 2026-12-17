@@ -17,3 +17,4 @@ export { default as InventoryVerificationModal } from './InventoryVerificationMo
 export { default as SessionStartInventory } from './SessionStartInventory';
 export { default as SessionCloseInventory } from './SessionCloseInventory';
 export { default as ArchiveSection } from './ArchiveSection';
+export { default as ReceiptsNeededBanner } from './ReceiptsNeededBanner';

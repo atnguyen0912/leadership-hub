@@ -15,6 +15,7 @@ import {
   InventoryStockSection,
   ReimbursementSection,
   BooksCheckSection,
+  ReceiptsNeededBanner,
   CashAppSection,
   LossesSection,
   ProgramsEarningsSection,
@@ -3060,6 +3061,13 @@ function CashBoxAdmin() {
           {success && <div className="card"><div className="success-message">{success}</div></div>}
 
           {/* Dashboard Section */}
+          {(activeSection === 'dashboard' || activeSection === 'purchases' || activeSection === 'menu') && (
+            <ReceiptsNeededBanner
+              refreshKey={`${activeSection}-${activeSubSection}-${menuItems.length}`}
+              onEnterReceipt={activeSection === 'purchases' && activeSubSection === 'new' ? null : () => navigateTo('purchases', 'new')}
+            />
+          )}
+
           {activeSection === 'dashboard' && (
             <DashboardSection
               cashbox={cashbox}
@@ -3544,6 +3552,14 @@ function CashBoxAdmin() {
                         <tr style={{ borderBottom: isEditingThis ? 'none' : '1px solid var(--color-border)' }}>
                           <td style={{ padding: '6px 12px', paddingLeft: indent ? '28px' : '12px' }}>
                             <span style={{ fontWeight: '500', color: 'var(--color-text)' }}>{item.name}</span>
+                            {item.receiptNeeded > 0 && (
+                              <span
+                                title={`${item.receiptNeeded} sold that no receipt accounts for. Enter the receipt to clear this.`}
+                                style={{ marginLeft: '8px', fontSize: '10px', padding: '2px 6px', borderRadius: '4px', fontWeight: '600', background: 'rgba(234, 179, 8, 0.18)', color: 'var(--color-warning)' }}
+                              >
+                                Receipt needed · {item.receiptNeeded}
+                              </span>
+                            )}
                           </td>
                           <td style={{ padding: '6px 12px' }}>
                             <span style={{
@@ -3563,8 +3579,11 @@ function CashBoxAdmin() {
                               {item.price != null ? formatCurrency(item.price) : '-'}
                             </span>
                           </td>
-                          <td style={{ padding: '6px 12px', textAlign: 'right', color: 'var(--color-text-muted)' }}>
-                            {item.unit_cost ? formatCurrency(item.unit_cost) : '-'}
+                          <td
+                            style={{ padding: '6px 12px', textAlign: 'right', color: 'var(--color-text-muted)' }}
+                            title={item.lastReceiptDate ? `From the receipt of ${item.lastReceiptDate}` : 'No receipt yet'}
+                          >
+                            {item.lastUnitCost > 0 ? formatCurrency(item.lastUnitCost) : '-'}
                           </td>
                           <td style={{ padding: '6px 12px', textAlign: 'center' }}>
                             {item.track_inventory ? (
@@ -3667,7 +3686,7 @@ function CashBoxAdmin() {
                         <th style={{ textAlign: 'left', padding: '8px 12px', color: 'var(--color-text-subtle)', fontWeight: '600' }}>Item</th>
                         <th style={{ textAlign: 'left', padding: '8px 12px', color: 'var(--color-text-subtle)', fontWeight: '600', width: '80px' }}>Type</th>
                         <th style={{ textAlign: 'right', padding: '8px 12px', color: 'var(--color-primary)', fontWeight: '600', width: '120px' }}>Sell Price</th>
-                        <th style={{ textAlign: 'right', padding: '8px 12px', color: 'var(--color-text-muted)', fontWeight: '600', width: '120px' }}>Unit Cost</th>
+                        <th style={{ textAlign: 'right', padding: '8px 12px', color: 'var(--color-text-muted)', fontWeight: '600', width: '120px' }}>Last Unit Cost</th>
                         <th style={{ textAlign: 'center', padding: '8px 12px', color: 'var(--color-text-subtle)', fontWeight: '600', width: '60px' }}>Stock</th>
                         <th style={{ textAlign: 'center', padding: '8px 12px', width: '80px' }}></th>
                       </tr>
@@ -3901,9 +3920,14 @@ function CashBoxAdmin() {
                               <span style={{ color: 'var(--color-text-muted)', marginLeft: '12px' }}>
                                 {formatCurrency(item.price)}
                               </span>
-                              {item.unit_cost > 0 && (
-                                <span style={{ color: 'var(--color-text-muted)', marginLeft: '6px', fontSize: '11px' }}>
-                                  (cost: {formatCurrency(item.unit_cost)})
+                              {item.lastUnitCost > 0 && (
+                                <span style={{ color: 'var(--color-text-muted)', marginLeft: '6px', fontSize: '11px' }} title={item.lastReceiptDate ? `From the receipt of ${item.lastReceiptDate}` : ''}>
+                                  (last cost: {formatCurrency(item.lastUnitCost)})
+                                </span>
+                              )}
+                              {item.receiptNeeded > 0 && (
+                                <span style={{ marginLeft: '6px', fontSize: '10px', padding: '2px 6px', borderRadius: '4px', fontWeight: '600', background: 'rgba(234, 179, 8, 0.18)', color: 'var(--color-warning)' }}>
+                                  Receipt needed · {item.receiptNeeded}
                                 </span>
                               )}
                               {item.is_composite === 1 && (
