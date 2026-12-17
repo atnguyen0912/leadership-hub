@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import { formatCurrency } from '../../utils/formatters';
 
-const BILLS = [['bills_100', 100], ['bills_50', 50], ['bills_20', 20], ['bills_10', 10], ['bills_5', 5], ['bills_1', 1], ['quarters', 0.25]];
-
 function Row({ label, value, bold, negative }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderTop: bold ? '1px solid var(--color-border)' : 'none', fontWeight: bold ? 'bold' : 'normal' }}>
@@ -12,22 +10,22 @@ function Row({ label, value, bold, negative }) {
   );
 }
 
-// Record cash handed to the purchaser; the bills come out of the cashbox count.
+// Record cash handed to the purchaser from the box.
 function PayCash({ suggested, onPaid }) {
-  const [counts, setCounts] = useState({});
+  const [amount, setAmount] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const total = BILLS.reduce((t, [k, v]) => t + (parseInt(counts[k], 10) || 0) * v, 0);
+  const value = parseFloat(amount) || 0;
 
-  const submit = async (allowOverpay = false) => {
+  const submit = async (confirmed = false) => {
     setSaving(true);
     setError('');
     try {
       const res = await fetch('/api/cashbox/reimbursement/pay-cash', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...counts, notes, allowOverpay })
+        body: JSON.stringify({ amount: value, notes, confirmed })
       });
       const data = await res.json();
       if (res.status === 400 && data.needsConfirm) {
@@ -35,7 +33,7 @@ function PayCash({ suggested, onPaid }) {
         return;
       }
       if (!res.ok) throw new Error(data.error || 'Could not record the payment');
-      setCounts({});
+      setAmount('');
       setNotes('');
       if (onPaid) onPaid(data.amount);
     } catch (err) {
@@ -47,22 +45,18 @@ function PayCash({ suggested, onPaid }) {
 
   return (
     <div style={{ marginTop: '12px', padding: '12px', background: 'var(--color-bg-input)', borderRadius: '8px' }}>
-      <strong style={{ fontSize: '14px' }}>Pay the purchaser from the cashbox</strong>
+      <strong style={{ fontSize: '14px' }}>Pay the purchaser from the cash box</strong>
       <p style={{ fontSize: '12px', color: 'var(--color-text-subtle)', margin: '4px 0 8px 0' }}>
-        Suggested: {formatCurrency(suggested)}. Enter the bills you hand over; they come out of the cashbox count.
+        Suggested: {formatCurrency(suggested)} (what's owed, up to the extra cash).
       </p>
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        {BILLS.map(([k, v]) => (
-          <label key={k} style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', width: '64px' }}>
-            {v < 1 ? '25¢' : `$${v}`}
-            <input type="number" min="0" className="input" value={counts[k] || ''} onChange={(e) => setCounts((c) => ({ ...c, [k]: e.target.value }))} style={{ padding: '4px' }} />
-          </label>
-        ))}
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <input type="number" step="0.01" min="0" className="input" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} style={{ width: '120px' }} />
+        <input className="input" placeholder="Who was paid, e.g. Paid Ms. Lopez for Costco receipts" value={notes} onChange={(e) => setNotes(e.target.value)} style={{ flex: 1, minWidth: '200px' }} />
+        <button type="button" className="btn btn-small" onClick={() => setAmount(suggested.toFixed(2))} disabled={!(suggested > 0)}>Use suggested</button>
       </div>
-      <input className="input" placeholder="Who was paid, e.g. Paid Ms. Lopez for Costco receipts" value={notes} onChange={(e) => setNotes(e.target.value)} style={{ marginTop: '8px' }} />
       {error && <div className="error-message" style={{ marginTop: '8px' }}>{error}</div>}
-      <button className="btn btn-primary" style={{ marginTop: '8px' }} disabled={saving || total <= 0 || !notes.trim()} onClick={() => submit()}>
-        {saving ? 'Saving...' : `Record cash payment of ${formatCurrency(total)}`}
+      <button className="btn btn-primary" style={{ marginTop: '8px' }} disabled={saving || value <= 0 || !notes.trim()} onClick={() => submit()}>
+        {saving ? 'Saving...' : `Record cash payment of ${formatCurrency(value)}`}
       </button>
     </div>
   );
@@ -76,7 +70,7 @@ function ReimbursementSection({
 }) {
   return (
     <div>
-      <h1 className="page-title">Reimbursement</h1>
+      <h1 className="page-title">Pay Purchaser</h1>
 
       {loadingReimbursement ? (
         <div className="card"><p style={{ color: 'var(--color-text-subtle)', textAlign: 'center' }}>Loading reimbursement data...</p></div>
@@ -121,12 +115,13 @@ function ReimbursementSection({
 
           <div className="card" style={{ marginBottom: '16px' }}>
             <h2 style={{ marginBottom: '12px', fontSize: '16px', color: 'var(--color-primary)' }}>Extra cash available</h2>
-            <Row label="Cash in the cashbox" value={reimbursementData.cashboxTotal} />
-            <Row label="Belongs to programs (their balances)" value={-reimbursementData.programBalances} negative />
+            <Row label="Cash on hand" value={reimbursementData.cashboxTotal} />
+            <Row label="Profit waiting to be deposited" value={-reimbursementData.programBalances} negative />
+            <Row label="Kept for change" value={-reimbursementData.float} negative />
             <Row label="Extra cash" value={reimbursementData.extraCash} bold />
             {reimbursementData.extraCash < 0 && (
               <p style={{ color: 'var(--color-danger)', fontSize: '13px', margin: '8px 0 0 0' }}>
-                The cashbox holds less than the program balances add up to. Recount the cashbox, or check Books Check for unexplained balances, before paying anyone.
+                Cash on hand doesn't cover the profit waiting to be deposited. Record any past deposits or payments on the Deposits page first.
               </p>
             )}
             {reimbursementData.remaining > 0 && (

@@ -10,17 +10,13 @@ import {
   ReportsSection,
   ActiveSessionsSection,
   SessionHistorySection,
-  CashboxSection,
   ProgramsListSection,
   InventoryStockSection,
   ReimbursementSection,
   BooksCheckSection,
   ReceiptsNeededBanner,
-  CashAppSection,
-  LossesSection,
+  DepositsSection,
   ProgramsEarningsSection,
-  InventoryLotsSection,
-  InventoryMovementsSection,
   InventoryCountSection,
   InventoryVerificationModal,
   SessionStartInventory,
@@ -115,14 +111,6 @@ function CashBoxAdmin() {
   const [savingCSV, setSavingCSV] = useState(false);
 
   // Edit main cashbox
-  const [editingCashbox, setEditingCashbox] = useState(false);
-  const [editQuarters, setEditQuarters] = useState(0);
-  const [editBills1, setEditBills1] = useState(0);
-  const [editBills5, setEditBills5] = useState(0);
-  const [editBills10, setEditBills10] = useState(0);
-  const [editBills20, setEditBills20] = useState(0);
-  const [editBills50, setEditBills50] = useState(0);
-  const [editBills100, setEditBills100] = useState(0);
 
   // Purchases state
   const [purchases, setPurchases] = useState([]);
@@ -196,28 +184,11 @@ function CashBoxAdmin() {
   const [showVerificationModal, setShowVerificationModal] = useState(false);
   const [savingVerification, setSavingVerification] = useState(false);
 
-  // CashApp and reimbursement state
-  const [cashAppBalance, setCashAppBalance] = useState(0);
-  const [showWithdrawModal, setShowWithdrawModal] = useState(false);
-  const [withdrawAmount, setWithdrawAmount] = useState('');
-
   // Profit distribution state
   const [showDistributeModal, setShowDistributeModal] = useState(false);
   const [selectedSession, setSelectedSession] = useState(null);
   const [distributionAmounts, setDistributionAmounts] = useState({});
   const [sessionDistributions, setSessionDistributions] = useState({});
-
-  // Losses state
-  const [losses, setLosses] = useState([]);
-  const [lossesSummary, setLossesSummary] = useState({ byType: [], totals: { total_count: 0, total_amount: 0 } });
-  const [showAddLossForm, setShowAddLossForm] = useState(false);
-  const [lossFormData, setLossFormData] = useState({
-    sessionId: '',
-    programId: '',
-    lossType: 'spoilage',
-    amount: '',
-    description: ''
-  });
 
   // Reports state
   const [reportStartDate, setReportStartDate] = useState('');
@@ -238,14 +209,8 @@ function CashBoxAdmin() {
   const [loadingSessionDetails, setLoadingSessionDetails] = useState(false);
 
   // Inventory movements state
-  const [inventoryTransactions, setInventoryTransactions] = useState([]);
-  const [inventorySessionSales, setInventorySessionSales] = useState([]);
-  const [inventoryComponentUsage, setInventoryComponentUsage] = useState([]);
-  const [loadingTransactions, setLoadingTransactions] = useState(false);
 
   // Program charges state
-  const [programCharges, setProgramCharges] = useState([]);
-  const [programChargesSummary, setProgramChargesSummary] = useState([]);
   const [loadingCharges, setLoadingCharges] = useState(false);
 
   // Reimbursement state
@@ -269,8 +234,6 @@ function CashBoxAdmin() {
     fetchPendingCogsSessions();
     fetchPurchaseTemplates();
     fetchInventory();
-    fetchCashAppBalance();
-    fetchLosses();
   }, []);
 
   // Refresh inventory when accessing the inventory stock section
@@ -316,37 +279,6 @@ function CashBoxAdmin() {
     }
   };
 
-  const fetchCashAppBalance = async () => {
-    try {
-      const response = await fetch('/api/cashapp/balance');
-      const data = await response.json();
-      if (response.ok) {
-        setCashAppBalance(data.balance || 0);
-      }
-    } catch (err) {
-      console.error('Failed to fetch CashApp balance:', err);
-    }
-  };
-
-  const fetchLosses = async () => {
-    try {
-      const [lossesRes, summaryRes] = await Promise.all([
-        fetch('/api/losses'),
-        fetch('/api/losses/summary')
-      ]);
-      const lossesData = await lossesRes.json();
-      const summaryData = await summaryRes.json();
-      if (lossesRes.ok) {
-        setLosses(lossesData);
-      }
-      if (summaryRes.ok) {
-        setLossesSummary(summaryData);
-      }
-    } catch (err) {
-      console.error('Failed to fetch losses:', err);
-    }
-  };
-
   const fetchSessionDetails = async (session) => {
     setLoadingSessionDetails(true);
     setSelectedSession(session);
@@ -371,40 +303,6 @@ function CashBoxAdmin() {
       console.error('Failed to fetch session details:', err);
     } finally {
       setLoadingSessionDetails(false);
-    }
-  };
-
-  const fetchInventoryTransactions = async () => {
-    setLoadingTransactions(true);
-    try {
-      const response = await fetch('/api/inventory/transactions?limit=200');
-      const data = await response.json();
-      if (response.ok) {
-        setInventoryTransactions(data);
-      }
-    } catch (err) {
-      console.error('Failed to fetch inventory transactions:', err);
-    } finally {
-      setLoadingTransactions(false);
-    }
-  };
-
-  const fetchProgramCharges = async () => {
-    setLoadingCharges(true);
-    try {
-      const [chargesRes, summaryRes] = await Promise.all([
-        fetch('/api/cashbox/program-charges?limit=100'),
-        fetch('/api/cashbox/program-charges/summary')
-      ]);
-      const chargesData = await chargesRes.json();
-      const summaryData = await summaryRes.json();
-
-      if (chargesRes.ok) setProgramCharges(chargesData);
-      if (summaryRes.ok) setProgramChargesSummary(summaryData);
-    } catch (err) {
-      console.error('Failed to fetch program charges:', err);
-    } finally {
-      setLoadingCharges(false);
     }
   };
 
@@ -433,17 +331,7 @@ function CashBoxAdmin() {
       const data = await response.json();
       if (response.ok) {
         // Handle both old format (array) and new format ({lots, transactions})
-        if (Array.isArray(data)) {
-          setInventoryLots(data);
-          setInventoryTransactions([]);
-          setInventorySessionSales([]);
-          setInventoryComponentUsage([]);
-        } else {
-          setInventoryLots(data.lots || []);
-          setInventoryTransactions(data.transactions || []);
-          setInventorySessionSales(data.sessionSales || []);
-          setInventoryComponentUsage(data.componentUsage || []);
-        }
+        setInventoryLots(Array.isArray(data) ? data : (data.lots || []));
       }
     } catch (err) {
       console.error('Failed to fetch inventory lots:', err);
@@ -1469,40 +1357,6 @@ function CashBoxAdmin() {
     window.open('/api/menu/csv', '_blank');
   };
 
-  const handleUpdateCashbox = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    try {
-      const response = await fetch('/api/cashbox/update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          quarters: editQuarters,
-          bills_1: editBills1,
-          bills_5: editBills5,
-          bills_10: editBills10,
-          bills_20: editBills20,
-          bills_50: editBills50,
-          bills_100: editBills100
-        })
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to update cashbox');
-      }
-
-      setSuccess('Cashbox updated successfully!');
-      setEditingCashbox(false);
-      fetchData();
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
   // Purchase form handlers
   const handlePurchaseItemChange = (index, field, value) => {
     setPurchaseFormData(prev => {
@@ -2399,115 +2253,6 @@ function CashBoxAdmin() {
     }
   };
 
-  // CashApp withdrawal handler
-  const handleCashAppWithdraw = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    const amount = parseFloat(withdrawAmount);
-    if (!amount || amount <= 0) {
-      setError('Please enter a valid amount');
-      return;
-    }
-    if (amount > cashAppBalance) {
-      setError('Amount exceeds available balance');
-      return;
-    }
-
-    try {
-      const response = await fetch('/api/cashapp/withdraw', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount,
-          notes: 'Manual withdrawal',
-          withdrawnBy: user?.name || 'admin'
-        })
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to withdraw');
-      }
-
-      setSuccess(`Withdrew ${formatCurrency(amount)} from CashApp. New balance: ${formatCurrency(data.newBalance)}`);
-      setCashAppBalance(data.newBalance);
-      setWithdrawAmount('');
-      setShowWithdrawModal(false);
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  // Loss handlers
-  const handleAddLoss = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    const amount = parseFloat(lossFormData.amount);
-    if (!amount || amount <= 0) {
-      setError('Please enter a valid amount');
-      return;
-    }
-
-    try {
-      const response = await fetch('/api/losses', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId: lossFormData.sessionId || null,
-          programId: lossFormData.programId || null,
-          lossType: lossFormData.lossType,
-          amount,
-          description: lossFormData.description,
-          recordedBy: user?.name || 'admin'
-        })
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to record loss');
-      }
-
-      setSuccess('Loss recorded successfully');
-      setShowAddLossForm(false);
-      setLossFormData({
-        sessionId: '',
-        programId: '',
-        lossType: 'spoilage',
-        amount: '',
-        description: ''
-      });
-      fetchLosses();
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const handleDeleteLoss = async (lossId) => {
-    if (!window.confirm('Are you sure you want to delete this loss record?')) return;
-
-    try {
-      const response = await fetch(`/api/losses/${lossId}`, {
-        method: 'DELETE'
-      });
-
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || 'Failed to delete loss');
-      }
-
-      setSuccess('Loss record deleted');
-      fetchLosses();
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
   const getLossTypeLabel = (type) => {
     const labels = {
       'cash_discrepancy': 'Cash Discrepancy',
@@ -2895,19 +2640,14 @@ function CashBoxAdmin() {
       'sessions-active': 'sessions',
       'sessions-history': 'history',
       'inventory-stock': 'inventory',
-      'inventory-lots': 'inventory',
-      'inventory-movements': 'inventory',
       'inventory-count': 'inventory',
       'purchases-history': 'purchases',
       'purchases-new': 'purchases',
       'purchases-stock': 'purchases',
       'programs-list': 'programs',
       'programs-earnings': 'earnings',
-      'programs-charges': 'programs',
-      'financials-cashbox': 'payments',
-      'financials-cashapp': 'payments',
+      'financials-deposits': 'payments',
       'financials-reimbursement': 'payments',
-      'financials-losses': 'losses',
       'financials-books-check': 'payments',
       'menu': 'menu',
       'reports': 'reports',
@@ -2919,12 +2659,6 @@ function CashBoxAdmin() {
     }
     if (section === 'reports') {
       fetchReportSummary();
-    }
-    if (section === 'inventory' && subSection === 'movements') {
-      fetchInventoryTransactions();
-    }
-    if (section === 'programs' && subSection === 'charges') {
-      fetchProgramCharges();
     }
     if (section === 'financials' && subSection === 'reimbursement') {
       fetchReimbursementData();
@@ -2949,8 +2683,6 @@ function CashBoxAdmin() {
       icon: '📦',
       subItems: [
         { id: 'stock', label: 'Current Stock' },
-        { id: 'lots', label: 'Lot Tracking' },
-        { id: 'movements', label: 'Movements' },
         { id: 'count', label: 'Inventory Count' }
       ]
     },
@@ -2970,18 +2702,16 @@ function CashBoxAdmin() {
       icon: '🏷️',
       subItems: [
         { id: 'list', label: 'List & Balances' },
-        { id: 'earnings', label: 'Earnings' },
-        { id: 'charges', label: 'Charges' }
+        { id: 'earnings', label: 'Earnings' }
       ]
     },
     {
       id: 'financials',
-      label: 'Financials',
+      label: 'Money',
       icon: '💰',
       subItems: [
-        { id: 'cashapp', label: 'CashApp' },
-        { id: 'reimbursement', label: 'Reimbursement' },
-        { id: 'losses', label: 'Losses' },
+        { id: 'deposits', label: 'Deposits' },
+        { id: 'reimbursement', label: 'Pay Purchaser' },
         { id: 'books-check', label: 'Books Check' }
       ]
     },
@@ -3070,9 +2800,7 @@ function CashBoxAdmin() {
 
           {activeSection === 'dashboard' && (
             <DashboardSection
-              cashbox={cashbox}
               sessions={sessions}
-              cashAppBalance={cashAppBalance}
               inventoryItems={inventoryItems}
               onNavigate={navigateTo}
               onOpenPOS={(sessionId) => navigate(`/cashbox/session/${sessionId}`)}
@@ -3080,33 +2808,6 @@ function CashBoxAdmin() {
             />
           )}
 
-          {/* Financials - Cashbox SubSection */}
-          {activeSection === 'financials' && activeSubSection === 'cashbox' && cashbox && (
-            <CashboxSection
-              cashbox={cashbox}
-              editingCashbox={editingCashbox}
-              setEditingCashbox={setEditingCashbox}
-              editValues={{
-                quarters: editQuarters,
-                bills1: editBills1,
-                bills5: editBills5,
-                bills10: editBills10,
-                bills20: editBills20,
-                bills50: editBills50,
-                bills100: editBills100
-              }}
-              setEditValues={(values) => {
-                setEditQuarters(values.quarters);
-                setEditBills1(values.bills1);
-                setEditBills5(values.bills5);
-                setEditBills10(values.bills10);
-                setEditBills20(values.bills20);
-                setEditBills50(values.bills50);
-                setEditBills100(values.bills100);
-              }}
-              onUpdateCashbox={handleUpdateCashbox}
-            />
-          )}
 
           {/* Sessions - Active (Create + Active Sessions) */}
           {activeSection === 'sessions' && activeSubSection === 'active' && (
@@ -5699,27 +5400,7 @@ function CashBoxAdmin() {
           </div>
         )}
 
-          {/* Inventory - Lots */}
-          {activeSection === 'inventory' && activeSubSection === 'lots' && (
-            <InventoryLotsSection
-              inventoryItems={inventoryItems}
-              selectedInventoryItem={selectedInventoryItem}
-              setSelectedInventoryItem={setSelectedInventoryItem}
-              inventoryLots={inventoryLots}
-              inventoryTransactions={inventoryTransactions}
-              sessionSales={inventorySessionSales}
-              componentUsage={inventoryComponentUsage}
-              onFetchLots={fetchInventoryLots}
-            />
-          )}
 
-          {/* Inventory - Movements */}
-          {activeSection === 'inventory' && activeSubSection === 'movements' && (
-            <InventoryMovementsSection
-              loadingTransactions={loadingTransactions}
-              inventoryTransactions={inventoryTransactions}
-            />
-          )}
 
           {/* Inventory - Count */}
           {activeSection === 'inventory' && activeSubSection === 'count' && (
@@ -5801,104 +5482,12 @@ function CashBoxAdmin() {
             </div>
           )}
 
-          {/* Programs - Charges */}
-          {activeSection === 'programs' && activeSubSection === 'charges' && (
-            <div>
-              <h1 className="page-title">Program Charges</h1>
-
-              {loadingCharges ? (
-                <div className="card"><p style={{ color: 'var(--color-text-subtle)', textAlign: 'center' }}>Loading charges...</p></div>
-              ) : (
-                <>
-                  {/* Summary by Program */}
-                  <div className="card" style={{ marginBottom: '16px' }}>
-                    <h2 style={{ marginBottom: '16px', fontSize: '16px', color: 'var(--color-primary)' }}>
-                      Charges by Program
-                    </h2>
-                    {programChargesSummary.length === 0 ? (
-                      <p style={{ color: 'var(--color-text-subtle)', textAlign: 'center' }}>No charges recorded.</p>
-                    ) : (
-                      <div style={{ overflowX: 'auto' }}>
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>Program</th>
-                              <th style={{ textAlign: 'center' }}># Charges</th>
-                              <th style={{ textAlign: 'right' }}>Comps</th>
-                              <th style={{ textAlign: 'right' }}>Discounts</th>
-                              <th style={{ textAlign: 'right' }}>Total</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {programChargesSummary.filter(p => p.total_charged > 0).map(p => (
-                              <tr key={p.program_id}>
-                                <td>{p.program_name}</td>
-                                <td style={{ textAlign: 'center' }}>{p.charge_count}</td>
-                                <td style={{ textAlign: 'right', color: 'var(--color-warning)' }}>{formatCurrency(p.total_comps)}</td>
-                                <td style={{ textAlign: 'right', color: 'var(--color-warning)' }}>{formatCurrency(p.total_discounts)}</td>
-                                <td style={{ textAlign: 'right', fontWeight: 'bold', color: 'var(--color-danger)' }}>{formatCurrency(p.total_charged)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Charge History */}
-                  <div className="card">
-                    <h2 style={{ marginBottom: '16px', fontSize: '16px', color: 'var(--color-primary)' }}>
-                      Recent Charges
-                    </h2>
-                    {programCharges.length === 0 ? (
-                      <p style={{ color: 'var(--color-text-subtle)', textAlign: 'center' }}>No charges recorded yet.</p>
-                    ) : (
-                      <div style={{ overflowX: 'auto' }}>
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>Date</th>
-                              <th>Session</th>
-                              <th>Program</th>
-                              <th>Type</th>
-                              <th style={{ textAlign: 'right' }}>Amount</th>
-                              <th>Reason</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {programCharges.map(charge => (
-                              <tr key={charge.id}>
-                                <td style={{ fontSize: '12px', whiteSpace: 'nowrap' }}>
-                                  {new Date(charge.created_at).toLocaleDateString()}
-                                </td>
-                                <td>{charge.session_name || '—'}</td>
-                                <td>{charge.program_name}</td>
-                                <td>
-                                  <span style={{
-                                    padding: '2px 8px',
-                                    borderRadius: '4px',
-                                    fontSize: '11px',
-                                    background: charge.charge_type === 'comp' ? 'rgba(234, 179, 8, 0.2)' : 'rgba(249, 115, 22, 0.2)',
-                                    color: 'var(--color-warning)'
-                                  }}>
-                                    {charge.charge_type}
-                                  </span>
-                                </td>
-                                <td style={{ textAlign: 'right', color: 'var(--color-danger)' }}>{formatCurrency(charge.amount)}</td>
-                                <td style={{ fontSize: '12px', color: 'var(--color-text-subtle)' }}>{charge.reason || '—'}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
 
           {/* Financials - Reimbursement */}
+          {activeSection === 'financials' && activeSubSection === 'deposits' && (
+            <DepositsSection onChanged={fetchReimbursementData} />
+          )}
+
           {activeSection === 'financials' && activeSubSection === 'books-check' && (
             <BooksCheckSection />
           )}
@@ -5912,33 +5501,7 @@ function CashBoxAdmin() {
             />
           )}
 
-          {/* Financials - CashApp */}
-          {activeSection === 'financials' && activeSubSection === 'cashapp' && (
-            <CashAppSection
-              cashAppBalance={cashAppBalance}
-              showWithdrawModal={showWithdrawModal}
-              setShowWithdrawModal={setShowWithdrawModal}
-              withdrawAmount={withdrawAmount}
-              setWithdrawAmount={setWithdrawAmount}
-              onWithdraw={handleCashAppWithdraw}
-            />
-          )}
 
-          {/* Financials - Losses */}
-          {activeSection === 'financials' && activeSubSection === 'losses' && (
-            <LossesSection
-              losses={losses}
-              lossesSummary={lossesSummary}
-              showAddLossForm={showAddLossForm}
-              setShowAddLossForm={setShowAddLossForm}
-              lossFormData={lossFormData}
-              setLossFormData={setLossFormData}
-              sessions={sessions}
-              programs={programs}
-              onAddLoss={handleAddLoss}
-              onDeleteLoss={handleDeleteLoss}
-            />
-          )}
 
           {/* Reports Section */}
           {activeSection === 'reports' && (

@@ -256,9 +256,9 @@ async function runBooksCheck() {
     title: rb.remaining < -0.01
       ? `Purchaser has been paid ${money(-rb.remaining)} more than they are owed`
       : `Purchaser is still owed ${money(rb.remaining)}`,
-    detail: `Owed ${money(rb.grossOwed)} (goods ${money(rb.totalCogsOwed)} + bulk ${money(rb.bulkOwed)} + supplies ${money(rb.supplyOwed)} - losses ${money(rb.asbLosses)}) vs paid ${money(rb.totalReceived)} (Zelle ${money(rb.zelleReceived)}, CashApp ${money(rb.cashappReceived)}, cash ${money(rb.cashboxReimbursed)}). Extra cash in the cashbox beyond program balances: ${money(rb.extraCash)}.` +
+    detail: `Owed ${money(rb.grossOwed)} (goods ${money(rb.totalCogsOwed)} + bulk ${money(rb.bulkOwed)} + supplies ${money(rb.supplyOwed)} - losses ${money(rb.asbLosses)}) vs paid ${money(rb.totalReceived)} (Zelle ${money(rb.zelleReceived)}, CashApp ${money(rb.cashappReceived)}, cash ${money(rb.cashboxReimbursed)}). Extra cash (cash on hand - profit waiting - float): ${money(rb.extraCash)}.` +
       (rb.remaining < -0.01 ? ' Owed is too low while sales still have $0 cost or receipts are missing; fix those first.' : '') +
-      (rb.extraCash < -0.01 ? ' The cashbox holds less than the programs are said to have.' : ''),
+      (rb.extraCash < -0.01 ? ' Cash on hand is less than the profit waiting to be deposited plus the float: record past deposits and cash payments.' : ''),
     amount: rb.remaining
   });
 

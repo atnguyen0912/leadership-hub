@@ -21,6 +21,7 @@ const { calculateTotal, hasPermission, validateDenominations } = require('../uti
 const { RECOST_LEDGER_NOTE } = require('../utils/recost');
 const programLedger = require('../utils/programLedger');
 const { reimbursementSummary } = require('../utils/reimbursement');
+const { depositSummary } = require('../utils/deposits');
 
 // ==================== MAIN CASHBOX ====================
 
@@ -803,41 +804,108 @@ router.post('/reimbursement/record', async (req, res) => {
   }
 });
 
-// Pay the purchaser in cash from the cashbox. The bills leave the box, so the
-// cashbox count goes down with the payment and "extra cash" stays true.
-const DENOMS = { quarters: 0.25, bills_1: 1, bills_5: 5, bills_10: 10, bills_20: 20, bills_50: 50, bills_100: 100 };
+// Pay the purchaser in cash from the box. Cash on hand goes down with it.
 router.post('/reimbursement/pay-cash', requirePermission('cashbox.manage'), async (req, res) => {
-  const counts = {};
-  for (const k of Object.keys(DENOMS)) {
-    const n = parseInt(req.body[k] || 0, 10);
-    if (!(n >= 0)) return res.status(400).json({ error: 'Bill counts cannot be negative' });
-    counts[k] = n;
-  }
-  const amount = programLedger.round2(Object.entries(counts).reduce((t, [k, n]) => t + n * DENOMS[k], 0));
+  const amount = programLedger.round2(parseFloat(req.body.amount));
   const notes = String(req.body.notes || '').trim();
-  if (!(amount > 0)) return res.status(400).json({ error: 'Enter the bills being paid out' });
+  if (!(amount > 0)) return res.status(400).json({ error: 'Enter the amount paid' });
   if (!notes) return res.status(400).json({ error: 'Add a note saying who was paid, so it can be traced later' });
   try {
-    const box = await get('SELECT * FROM cashbox WHERE id = 1');
-    const short = Object.keys(DENOMS).filter((k) => counts[k] > (box[k] || 0));
-    if (short.length) return res.status(400).json({ error: `The cashbox doesn't have that many: ${short.join(', ').replace(/bills_/g, '$')}` });
     const summary = await reimbursementSummary();
-    if (amount > summary.remaining + 0.005 && !req.body.allowOverpay) {
-      return res.status(400).json({ error: `That is more than the ${summary.remaining.toFixed(2)} still owed`, needsConfirm: true });
+    if (!req.body.confirmed) {
+      if (amount > summary.remaining + 0.005) {
+        return res.status(400).json({ error: `That is more than the $${summary.remaining.toFixed(2)} still owed`, needsConfirm: true });
+      }
+      if (amount > summary.extraCash + 0.005) {
+        return res.status(400).json({ error: `That would dip into profit waiting to be deposited or the $${summary.float} float (extra cash is $${summary.extraCash.toFixed(2)})`, needsConfirm: true });
+      }
     }
-    await transaction(async ({ run: txRun }) => {
-      await txRun(
-        `UPDATE cashbox SET ${Object.keys(DENOMS).map((k) => `${k} = ${k} - ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = 1`,
-        Object.keys(DENOMS).map((k) => counts[k])
-      );
-      await txRun(
-        `INSERT INTO reimbursement_ledger (entry_type, amount, notes) VALUES ('cashbox_reimbursement', ?, ?)`,
-        [amount, notes]
-      );
-    });
+    await run(`INSERT INTO reimbursement_ledger (entry_type, amount, notes) VALUES ('cashbox_reimbursement', ?, ?)`, [amount, notes]);
     res.json({ success: true, amount, summary: await reimbursementSummary() });
   } catch (err) {
     res.status(500).json({ error: 'Database error' });
+  }
+});
+
+// ==================== DEPOSITS ====================
+// Session profit waits in the box until deposited (utils/deposits.js).
+
+router.get('/deposits/summary', async (req, res) => {
+  try {
+    const rb = await reimbursementSummary();
+    res.json(await depositSummary(rb.remaining));
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+router.get('/deposits', async (req, res) => {
+  try {
+    const deposits = await all('SELECT * FROM deposits ORDER BY deposit_date DESC, id DESC LIMIT 100');
+    const items = await all(
+      `SELECT di.deposit_id, di.program_id, p.name as program_name, di.amount
+       FROM deposit_items di LEFT JOIN cashbox_programs p ON p.id = di.program_id`
+    );
+    res.json(deposits.map((d) => ({ ...d, items: items.filter((i) => i.deposit_id === d.id) })));
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+router.post('/deposits', requirePermission('cashbox.manage'), async (req, res) => {
+  const { depositDate, notes } = req.body;
+  const items = (req.body.items || [])
+    .map((i) => ({ programId: parseInt(i.programId, 10), amount: programLedger.round2(parseFloat(i.amount)) }))
+    .filter((i) => i.programId && i.amount);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(depositDate || ''))) return res.status(400).json({ error: 'Pick the date of the deposit' });
+  if (depositDate > new Date().toISOString().slice(0, 10)) return res.status(400).json({ error: "The deposit date can't be in the future" });
+  if (items.length === 0) return res.status(400).json({ error: 'Enter an amount for at least one program' });
+  if (items.some((i) => i.amount < 0)) return res.status(400).json({ error: 'Amounts must be positive' });
+  const total = programLedger.round2(items.reduce((t, i) => t + i.amount, 0));
+  try {
+    const known = await all('SELECT id FROM cashbox_programs');
+    if (items.some((i) => !known.some((k) => k.id === i.programId))) return res.status(400).json({ error: 'Unknown program' });
+    if (!req.body.confirmed) {
+      const summary = await depositSummary();
+      const over = items
+        .map((i) => ({ ...i, waiting: (summary.programs.find((p) => p.programId === i.programId) || {}).undeposited || 0 }))
+        .filter((i) => i.amount > i.waiting + 0.005);
+      if (over.length) {
+        const names = await all('SELECT id, name FROM cashbox_programs');
+        const nm = (id) => (names.find((n) => n.id === id) || {}).name;
+        return res.status(400).json({
+          needsConfirm: true,
+          error: `More than the profit waiting for ${over.map((o) => `${nm(o.programId)} ($${o.waiting.toFixed(2)})`).join(', ')}`
+        });
+      }
+    }
+    let depositId;
+    await transaction(async ({ run: txRun }) => {
+      const r = await txRun(
+        'INSERT INTO deposits (deposit_date, total, notes, created_by) VALUES (?, ?, ?, ?)',
+        [depositDate, total, notes ? String(notes).trim() : null, req.user?.name || '']
+      );
+      depositId = r.lastID;
+      for (const i of items) {
+        await txRun('INSERT INTO deposit_items (deposit_id, program_id, amount) VALUES (?, ?, ?)', [depositId, i.programId, i.amount]);
+      }
+    });
+    res.json({ success: true, id: depositId, total });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+router.delete('/deposits/:id', requirePermission('cashbox.manage'), async (req, res) => {
+  try {
+    await transaction(async ({ run: txRun }) => {
+      await txRun('DELETE FROM deposit_items WHERE deposit_id = ?', [req.params.id]);
+      const r = await txRun('DELETE FROM deposits WHERE id = ?', [req.params.id]);
+      if (r.changes === 0) throw Object.assign(new Error('not found'), { status: 404 });
+    });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.status ? 'Deposit not found' : 'Database error' });
   }
 });
 

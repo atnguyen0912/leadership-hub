@@ -1,4 +1,5 @@
-// Paying the purchaser in cash records the payment and takes the bills out of the cashbox.
+// Deposits and paying the purchaser, on the cash-on-hand model:
+// cash on hand = last session's closing count - deposits and payments since.
 const sqlite3 = require('sqlite3');
 const express = require('express');
 const request = require('supertest');
@@ -17,46 +18,79 @@ const app = express();
 app.use(express.json());
 app.use('/api/cashbox', router);
 const exec = (sql) => new Promise((res, rej) => mockDb.exec(sql, (e) => (e ? rej(e) : res())));
-const one = (sql) => new Promise((res, rej) => mockDb.get(sql, [], (e, r) => (e ? rej(e) : res(r))));
+const api = request(app);
 
 beforeEach(async () => {
   mockDb = new sqlite3.Database(':memory:');
   await exec(`
-    CREATE TABLE cashbox (id INTEGER PRIMARY KEY, quarters INTEGER DEFAULT 0, bills_1 INTEGER DEFAULT 0, bills_5 INTEGER DEFAULT 0,
-      bills_10 INTEGER DEFAULT 0, bills_20 INTEGER DEFAULT 0, bills_50 INTEGER DEFAULT 0, bills_100 INTEGER DEFAULT 0, updated_at DATETIME);
-    INSERT INTO cashbox (id, bills_20, bills_5) VALUES (1, 5, 4);
-    CREATE TABLE cashbox_programs (id INTEGER PRIMARY KEY, name TEXT, balance REAL DEFAULT 0);
-    INSERT INTO cashbox_programs VALUES (1, 'Football', 50);
+    CREATE TABLE cashbox_programs (id INTEGER PRIMARY KEY, name TEXT, balance REAL DEFAULT 0, active INTEGER DEFAULT 1);
+    INSERT INTO cashbox_programs (id, name, balance) VALUES (1, 'Football', 300), (2, 'Track', 0);
+    CREATE TABLE concession_sessions (id INTEGER PRIMARY KEY, name TEXT, program_id INTEGER, status TEXT, is_test INTEGER DEFAULT 0,
+      profit REAL, end_total REAL, closed_at DATETIME, created_at DATETIME);
+    -- Game 2 was held last but closed first: cash on hand must come from Game 2
+    INSERT INTO concession_sessions VALUES (1, 'Game 1', 1, 'closed', 0, 100, 400, '2026-12-09 20:00:00', '2026-12-01 17:00:00'),
+                                           (2, 'Game 2', 1, 'closed', 0, 200, 700, '2026-12-08 20:00:00', '2026-12-08 17:00:00');
+    CREATE TABLE program_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, program_id INTEGER, transaction_type TEXT, amount REAL,
+      session_id INTEGER, reference_id INTEGER, description TEXT, created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE losses (id INTEGER PRIMARY KEY, amount REAL, settled_to TEXT);
+    CREATE TABLE deposits (id INTEGER PRIMARY KEY AUTOINCREMENT, deposit_date DATE NOT NULL, total REAL NOT NULL, notes TEXT,
+      created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE deposit_items (id INTEGER PRIMARY KEY AUTOINCREMENT, deposit_id INTEGER NOT NULL, program_id INTEGER NOT NULL, amount REAL NOT NULL);
     CREATE TABLE reimbursement_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, entry_type TEXT, amount REAL, session_id INTEGER,
       reference_id INTEGER, notes TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
-    INSERT INTO reimbursement_ledger (entry_type, amount) VALUES ('cogs_owed', 80), ('bulk_owed', 10), ('cashapp_received', 30);
+    INSERT INTO reimbursement_ledger (entry_type, amount) VALUES ('cogs_owed', 150), ('bulk_owed', 10), ('cashapp_received', 30);
   `);
 });
 afterEach(() => new Promise((r) => mockDb.close(r)));
 
-test('summary follows the policy: owed goods + bulk, CashApp counts as paid', async () => {
-  const r = await request(app).get('/api/cashbox/reimbursement');
-  expect(r.body.grossOwed).toBe(90);
-  expect(r.body.totalReceived).toBe(30);
-  expect(r.body.remaining).toBe(60);
-  expect(r.body.cashboxTotal).toBe(120);
-  expect(r.body.extraCash).toBe(70);
-  expect(r.body.suggestedPayment).toBe(60);
+test('deposit summary: cash from the last close, profit waiting per program, float and purchaser', async () => {
+  const r = await api.get('/api/cashbox/deposits/summary');
+  expect(r.body.cashOnHand).toBe(700);
+  expect(r.body.toDeposit).toBe(300);
+  expect(r.body.payPurchaser).toBe(130);
+  expect(r.body.availableToDeposit).toBe(700 - 200 - 130);
+  expect(r.body.programs.find((p) => p.name === 'Football').undeposited).toBe(300);
 });
 
-test('a cash payment comes out of the cashbox and off what is owed', async () => {
-  const r = await request(app).post('/api/cashbox/reimbursement/pay-cash').send({ bills_20: 2, bills_5: 4, notes: 'Paid purchaser' });
-  expect(r.status).toBe(200);
-  expect(r.body.summary.remaining).toBe(0);
-  const box = await one('SELECT bills_20, bills_5 FROM cashbox');
-  expect(box).toEqual({ bills_20: 3, bills_5: 0 });
+test('a deposit lowers waiting profit and cash on hand, a past-dated one only the waiting profit, and undo restores it', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const d = await api.post('/api/cashbox/deposits').send({ depositDate: today, items: [{ programId: 1, amount: 250 }], notes: 'slip 12' });
+  expect(d.status).toBe(200);
+  let s = (await api.get('/api/cashbox/deposits/summary')).body;
+  expect(s.toDeposit).toBe(50);
+  expect(s.cashOnHand).toBe(450);
+
+  await api.post('/api/cashbox/deposits').send({ depositDate: '2026-11-15', items: [{ programId: 1, amount: 50 }] });
+  s = (await api.get('/api/cashbox/deposits/summary')).body;
+  expect(s.toDeposit).toBe(0);
+  expect(s.cashOnHand).toBe(450);
+
+  await api.delete(`/api/cashbox/deposits/${d.body.id}`);
+  s = (await api.get('/api/cashbox/deposits/summary')).body;
+  expect(s.toDeposit).toBe(250);
+  expect(s.cashOnHand).toBe(700);
 });
 
-test('refuses bills the cashbox does not have, a missing note, and overpaying without confirming', async () => {
-  expect((await request(app).post('/api/cashbox/reimbursement/pay-cash').send({ bills_100: 1, notes: 'x' })).status).toBe(400);
-  expect((await request(app).post('/api/cashbox/reimbursement/pay-cash').send({ bills_20: 1 })).status).toBe(400);
-  const over = await request(app).post('/api/cashbox/reimbursement/pay-cash').send({ bills_20: 4, notes: 'x' });
+test('deposit checks: date required, no future date, asks before depositing more than waiting', async () => {
+  expect((await api.post('/api/cashbox/deposits').send({ items: [{ programId: 1, amount: 10 }] })).status).toBe(400);
+  expect((await api.post('/api/cashbox/deposits').send({ depositDate: '2999-01-01', items: [{ programId: 1, amount: 10 }] })).status).toBe(400);
+  const over = await api.post('/api/cashbox/deposits').send({ depositDate: '2026-12-10', items: [{ programId: 2, amount: 10 }] });
   expect(over.status).toBe(400);
   expect(over.body.needsConfirm).toBe(true);
-  expect((await one('SELECT bills_20 FROM cashbox')).bills_20).toBe(5);
+  expect((await api.post('/api/cashbox/deposits').send({ depositDate: '2026-12-10', items: [{ programId: 2, amount: 10 }], confirmed: true })).status).toBe(200);
+});
+
+test('paying the purchaser in cash comes off what is owed and off cash on hand', async () => {
+  const r = await api.post('/api/cashbox/reimbursement/pay-cash').send({ amount: 130, notes: 'Paid purchaser' });
+  expect(r.status).toBe(200);
+  expect(r.body.summary.remaining).toBe(0);
+  const s = (await api.get('/api/cashbox/deposits/summary')).body;
+  expect(s.cashOnHand).toBe(570);
+});
+
+test('pay-cash needs a note and asks before overpaying', async () => {
+  expect((await api.post('/api/cashbox/reimbursement/pay-cash').send({ amount: 10 })).status).toBe(400);
+  const over = await api.post('/api/cashbox/reimbursement/pay-cash').send({ amount: 500, notes: 'x' });
+  expect(over.status).toBe(400);
+  expect(over.body.needsConfirm).toBe(true);
 });

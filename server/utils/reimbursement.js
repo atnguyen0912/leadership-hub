@@ -5,10 +5,11 @@
  *             - losses the purchaser eats (asb_loss, loss_offset stored negative)
  *   received  = Zelle and CashApp sales (they go straight to the purchaser)
  *             + cash paid from the cashbox (cashbox_reimbursement)
- *   extra cash = cashbox total - program balances; the remainder is paid from it.
+ *   extra cash = cash on hand - profit not yet deposited - float; the purchaser
+ *                is paid from it.
  */
-const { get, all } = require('../db-utils');
-const { calculateTotal } = require('./helpers');
+const { all } = require('../db-utils');
+const { FLOAT, cashOnHand, undepositedByProgram } = require('./deposits');
 const { round2: r2 } = require('./programLedger');
 
 async function reimbursementSummary() {
@@ -25,17 +26,18 @@ async function reimbursementSummary() {
   const totalReceived = r2(zelleReceived + cashappReceived + cashboxReimbursed);
   const remaining = r2(grossOwed - totalReceived);
 
-  const box = await get('SELECT * FROM cashbox WHERE id = 1');
-  const cashboxTotal = r2(box ? calculateTotal(box) : 0);
-  const programs = await get('SELECT COALESCE(SUM(balance), 0) as total FROM cashbox_programs');
-  const programBalances = r2(programs.total);
-  const extraCash = r2(cashboxTotal - programBalances);
+  // Extra cash = cash on hand beyond the programs' undeposited profit and the float
+  const cash = await cashOnHand();
+  const undeposited = r2((await undepositedByProgram()).reduce((t, p) => t + Math.max(0, p.undeposited), 0));
+  const cashboxTotal = cash.cashOnHand;
+  const programBalances = undeposited;
+  const extraCash = r2(cashboxTotal - programBalances - FLOAT);
   return {
     totalCogsOwed, bulkOwed, supplyOwed, asbLosses, grossOwed,
     zelleReceived, cashappReceived,
     cashappWithdrawn: r2(t.cashapp_withdrawal || 0), // money moved out of CashApp; no longer counted as reimbursement
     cashboxReimbursed, totalReceived, remaining,
-    cashboxTotal, programBalances, extraCash,
+    cashboxTotal, programBalances, float: FLOAT, extraCash,
     suggestedPayment: r2(Math.max(0, Math.min(remaining, extraCash)))
   };
 }

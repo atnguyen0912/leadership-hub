@@ -1,16 +1,18 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { formatCurrency } from '../../utils/formatters';
 
 function DashboardSection({
-  cashbox,
   sessions,
-  cashAppBalance,
   inventoryItems,
   onNavigate,
   onOpenPOS,
   onOpenVerification
 }) {
   const activeSessions = sessions.filter(s => s.status === 'active');
+  const [money, setMoney] = useState(null);
+  useEffect(() => {
+    fetch('/api/cashbox/deposits/summary').then((r) => (r.ok ? r.json() : null)).then(setMoney).catch(() => {});
+  }, [sessions.length]);
   const lowStockItems = inventoryItems.filter(i => i.quantity_on_hand <= 5 && i.quantity_on_hand > 0);
 
   // Calculate verification summary
@@ -30,22 +32,29 @@ function DashboardSection({
 
       {/* Quick Stats */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-        <div className="card" style={{ textAlign: 'center' }}>
-          <p style={{ color: 'var(--color-text-subtle)', fontSize: '12px', margin: '0 0 4px 0' }}>Main Cashbox</p>
+        <div className="card" style={{ textAlign: 'center', cursor: 'pointer' }} onClick={() => onNavigate('financials', 'deposits')}>
+          <p style={{ color: 'var(--color-text-subtle)', fontSize: '12px', margin: '0 0 4px 0' }}>Cash on Hand</p>
           <p style={{ color: 'var(--color-primary)', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>
-            {formatCurrency(cashbox?.totalValue || 0)}
+            {formatCurrency(money?.cashOnHand || 0)}
+          </p>
+          {money?.lastCount && <p style={{ color: 'var(--color-text-subtle)', fontSize: '11px', margin: '4px 0 0 0' }}>at close of {money.lastCount.sessionName}</p>}
+        </div>
+        <div className="card" style={{ textAlign: 'center', cursor: 'pointer' }} onClick={() => onNavigate('financials', 'deposits')}>
+          <p style={{ color: 'var(--color-text-subtle)', fontSize: '12px', margin: '0 0 4px 0' }}>Ready to Deposit</p>
+          <p style={{ color: 'var(--color-primary)', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>
+            {formatCurrency(money?.toDeposit || 0)}
+          </p>
+        </div>
+        <div className="card" style={{ textAlign: 'center', cursor: 'pointer' }} onClick={() => onNavigate('financials', 'reimbursement')}>
+          <p style={{ color: 'var(--color-text-subtle)', fontSize: '12px', margin: '0 0 4px 0' }}>Owed to Purchaser</p>
+          <p style={{ color: money?.payPurchaser > 0 ? 'var(--color-warning)' : 'var(--color-primary)', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>
+            {formatCurrency(money?.payPurchaser || 0)}
           </p>
         </div>
         <div className="card" style={{ textAlign: 'center' }}>
           <p style={{ color: 'var(--color-text-subtle)', fontSize: '12px', margin: '0 0 4px 0' }}>Active Sessions</p>
           <p style={{ color: 'var(--color-primary)', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>
             {activeSessions.length}
-          </p>
-        </div>
-        <div className="card" style={{ textAlign: 'center' }}>
-          <p style={{ color: 'var(--color-text-subtle)', fontSize: '12px', margin: '0 0 4px 0' }}>CashApp Balance</p>
-          <p style={{ color: 'var(--color-primary)', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>
-            {formatCurrency(cashAppBalance)}
           </p>
         </div>
         <div className="card" style={{ textAlign: 'center' }}>
@@ -80,6 +89,9 @@ function DashboardSection({
           </button>
           <button className="btn" onClick={() => onNavigate('purchases', 'new')}>
             Enter Purchase
+          </button>
+          <button className="btn" onClick={() => onNavigate('financials', 'deposits')}>
+            Record Deposit
           </button>
           <button className="btn" onClick={() => onNavigate('inventory', 'count')}>
             Inventory Count

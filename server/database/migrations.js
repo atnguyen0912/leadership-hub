@@ -686,6 +686,29 @@ const migrations = [
       db.run('ALTER TABLE purchase_items ADD COLUMN charge_program_id INTEGER', () => resolve());
     })
   }
+  ,
+  {
+    // Bank deposits of session profit, split by program (see utils/deposits.js)
+    name: '030_create_deposits',
+    run: (db) => new Promise((resolve, reject) => {
+      db.serialize(() => {
+        db.run(`CREATE TABLE IF NOT EXISTS deposits (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          deposit_date DATE NOT NULL,
+          total REAL NOT NULL,
+          notes TEXT,
+          created_by TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`, (err) => { if (err) reject(err); });
+        db.run(`CREATE TABLE IF NOT EXISTS deposit_items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          deposit_id INTEGER NOT NULL REFERENCES deposits(id) ON DELETE CASCADE,
+          program_id INTEGER NOT NULL,
+          amount REAL NOT NULL
+        )`, (err) => (err ? reject(err) : resolve()));
+      });
+    })
+  }
 ];
 
 /**
