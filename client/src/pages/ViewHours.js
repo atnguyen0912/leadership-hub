@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import Navbar from '../components/Navbar';
 import { formatDateWithWeekday, formatTime, calculateMinutes, formatMinutes, calculateHours } from '../utils/formatters';
 import { HOUR_TYPES, getHourTypeLabel, getHourTypeColor } from '../utils/hourTypes';
+import { schoolYearStart, schoolYearLabel } from '../utils/schoolYear';
+import { confirmUnusual } from '../utils/hourChecks';
 import { useAuth } from '../contexts';
 
 // Helper to get date string in local timezone (YYYY-MM-DD format)
@@ -52,7 +54,7 @@ function ViewHours() {
     startOfWeek.setHours(0, 0, 0, 0);
 
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const startOfYear = new Date(now.getFullYear(), 0, 1);
+    const startOfYear = schoolYearStart(now);
 
     let weekMinutes = 0;
     let monthMinutes = 0;
@@ -139,6 +141,7 @@ function ViewHours() {
       setError('Time out must be after time in');
       return;
     }
+    if (!confirmUnusual([editForm])) return;
 
     setSaving(true);
     setError('');
@@ -498,7 +501,7 @@ function ViewHours() {
             <div className="stat-value">{aggregates.month}</div>
           </div>
           <div className="stat-card">
-            <div className="stat-label">This Year</div>
+            <div className="stat-label">This School Year ({schoolYearLabel()})</div>
             <div className="stat-value">{aggregates.year}</div>
           </div>
           <div className="stat-card highlight">

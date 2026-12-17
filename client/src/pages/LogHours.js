@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Navbar from '../components/Navbar';
 import { HOUR_TYPES, getHourTypeLabel } from '../utils/hourTypes';
+import { confirmUnusual } from '../utils/hourChecks';
 import { useAuth } from '../contexts';
 
 // Helper to get date string in local timezone (YYYY-MM-DD format)
@@ -197,6 +198,7 @@ function LogHours() {
       setError('No valid entries to save. Each row needs Time In and Time Out.');
       return;
     }
+    if (!confirmUnusual(validRows)) return;
 
     setLoading(true);
     let successCount = 0;

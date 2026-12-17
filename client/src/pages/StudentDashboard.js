@@ -39,8 +39,8 @@ function StudentDashboard() {
           <>
             {/* Featured Stat */}
             <div className="featured-stat">
-              <span className="featured-stat-value">{formatDecimalHours(stats.totalHours)}</span>
-              <span className="featured-stat-label">Total Hours Logged</span>
+              <span className="featured-stat-value">{formatDecimalHours(stats.yearHours ?? stats.totalHours)}</span>
+              <span className="featured-stat-label">Hours This School Year{stats.schoolYear ? ` (${stats.schoolYear})` : ''}</span>
             </div>
 
             {/* Secondary Stats Row */}
@@ -54,8 +54,8 @@ function StudentDashboard() {
                 <span className="stat-inline-label">This Week</span>
               </div>
               <div className="stat-inline">
-                <span className="stat-inline-value">{stats.totalEntries}</span>
-                <span className="stat-inline-label">Entries</span>
+                <span className="stat-inline-value">{formatDecimalHours(stats.totalHours)}</span>
+                <span className="stat-inline-label">All Years</span>
               </div>
             </div>
           </>

@@ -2717,7 +2717,7 @@ function CashBoxAdmin() {
     },
     { id: 'menu', label: 'Menu', icon: '🍔' },
     { id: 'reports', label: 'Reports', icon: '📈' },
-    { id: 'archive', label: 'Year Archive', icon: '🗄️' }
+    { id: 'archive', label: 'Past Years & Backups', icon: '🗄️' }
   ];
 
   // Check if a section is expanded
