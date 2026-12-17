@@ -18,21 +18,34 @@
  */
 const { get, all } = require('../db-utils');
 const { round2 } = require('./programLedger');
+const schoolYear = require('./schoolYear');
 
 const FLOAT = 200; // change kept in the box for the next session
 
 const LIVE = "cs.status = 'closed' AND COALESCE(cs.is_test, 0) = 0";
 
-async function undepositedByProgram() {
+// Deposits are tracked per school year (Aug 1 - Jul 31): only this year's
+// sessions, splits, supply charges, losses and deposits count.
+function yearStart(now = new Date()) {
+  return schoolYear.rangeForLabel(schoolYear.currentLabel(now)).startDate;
+}
+
+async function undepositedByProgram(since = yearStart()) {
   const rows = await all(
     `SELECT p.id, p.name, COALESCE(p.active, 1) as active,
-       (SELECT COALESCE(SUM(cs.profit), 0) FROM concession_sessions cs WHERE cs.program_id = p.id AND ${LIVE}) as profit,
+       (SELECT COALESCE(SUM(cs.profit), 0) FROM concession_sessions cs
+         WHERE cs.program_id = p.id AND ${LIVE} AND date(cs.created_at) >= ?) as profit,
        (SELECT COALESCE(SUM(pt.amount), 0) FROM program_transactions pt
-         WHERE pt.program_id = p.id AND pt.transaction_type IN ('distribution_in', 'distribution_out', 'supply')) as moved,
-       (SELECT COALESCE(SUM(l.amount), 0) FROM losses l WHERE l.settled_to = 'program:' || p.id) as losses,
-       (SELECT COALESCE(SUM(di.amount), 0) FROM deposit_items di WHERE di.program_id = p.id) as deposited,
+         LEFT JOIN concession_sessions ss ON ss.id = pt.session_id
+         WHERE pt.program_id = p.id AND pt.transaction_type IN ('distribution_in', 'distribution_out', 'supply')
+           AND date(COALESCE(ss.created_at, pt.created_at)) >= ?) as moved,
+       (SELECT COALESCE(SUM(l.amount), 0) FROM losses l
+         WHERE l.settled_to = 'program:' || p.id AND date(COALESCE(l.settled_at, l.created_at)) >= ?) as losses,
+       (SELECT COALESCE(SUM(di.amount), 0) FROM deposit_items di JOIN deposits d ON d.id = di.deposit_id
+         WHERE di.program_id = p.id AND d.deposit_date >= ?) as deposited,
        (SELECT MAX(d.deposit_date) FROM deposit_items di JOIN deposits d ON d.id = di.deposit_id WHERE di.program_id = p.id) as last_deposit
-     FROM cashbox_programs p ORDER BY p.name`
+     FROM cashbox_programs p ORDER BY p.name`,
+    [since, since, since, since]
   );
   return rows.map((r) => ({
     programId: r.id,
@@ -74,6 +87,8 @@ async function depositSummary(purchaserStillOwed = 0) {
   const available = round2(cash.cashOnHand - FLOAT - payPurchaser);
   return {
     ...cash,
+    schoolYear: schoolYear.currentLabel(),
+    since: yearStart(),
     float: FLOAT,
     programs,
     toDeposit,
@@ -83,4 +98,4 @@ async function depositSummary(purchaserStillOwed = 0) {
   };
 }
 
-module.exports = { FLOAT, undepositedByProgram, cashOnHand, depositSummary };
+module.exports = { FLOAT, yearStart, undepositedByProgram, cashOnHand, depositSummary };

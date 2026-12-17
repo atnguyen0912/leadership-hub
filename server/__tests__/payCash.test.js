@@ -20,6 +20,13 @@ app.use('/api/cashbox', router);
 const exec = (sql) => new Promise((res, rej) => mockDb.exec(sql, (e) => (e ? rej(e) : res())));
 const api = request(app);
 
+// The data below is dated in school year 2026-27; pin the clock (dates only) so it stays there
+beforeAll(() => jest.useFakeTimers({
+  now: new Date('2026-12-17T20:00:00Z'),
+  doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'hrtime', 'performance']
+}));
+afterAll(() => jest.useRealTimers());
+
 beforeEach(async () => {
   mockDb = new sqlite3.Database(':memory:');
   await exec(`
@@ -29,10 +36,12 @@ beforeEach(async () => {
       profit REAL, end_total REAL, closed_at DATETIME, created_at DATETIME);
     -- Game 2 was held last but closed first: cash on hand must come from Game 2
     INSERT INTO concession_sessions VALUES (1, 'Game 1', 1, 'closed', 0, 100, 400, '2026-12-09 20:00:00', '2026-12-01 17:00:00'),
-                                           (2, 'Game 2', 1, 'closed', 0, 200, 700, '2026-12-08 20:00:00', '2026-12-08 17:00:00');
+                                           (2, 'Game 2', 1, 'closed', 0, 200, 700, '2026-12-08 20:00:00', '2026-12-08 17:00:00'),
+    -- last school year: not part of this year's deposits
+                                           (3, 'Old game', 1, 'closed', 0, 999, 50, '2026-05-01 20:00:00', '2026-05-01 17:00:00');
     CREATE TABLE program_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, program_id INTEGER, transaction_type TEXT, amount REAL,
       session_id INTEGER, reference_id INTEGER, description TEXT, created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE losses (id INTEGER PRIMARY KEY, amount REAL, settled_to TEXT);
+    CREATE TABLE losses (id INTEGER PRIMARY KEY, amount REAL, settled_to TEXT, settled_at DATETIME, created_at DATETIME);
     CREATE TABLE deposits (id INTEGER PRIMARY KEY AUTOINCREMENT, deposit_date DATE NOT NULL, total REAL NOT NULL, notes TEXT,
       created_by TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE deposit_items (id INTEGER PRIMARY KEY AUTOINCREMENT, deposit_id INTEGER NOT NULL, program_id INTEGER NOT NULL, amount REAL NOT NULL);

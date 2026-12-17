@@ -90,6 +90,9 @@ function DepositsSection({ onChanged }) {
   return (
     <div>
       <h1 className="page-title">Deposits</h1>
+      <p style={{ fontSize: '13px', color: 'var(--color-text-subtle)', marginTop: '-8px' }}>
+        School year {summary.schoolYear}: profit and deposits since {summary.since}.
+      </p>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px', marginBottom: '16px' }}>
         <Stat
